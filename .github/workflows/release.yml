@@ -1,0 +1,134 @@
+name: CALCK Release & Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag / version (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+        type: string
+      create_github_release:
+        description: "Create GitHub Release with vectors_v1.json"
+        required: false
+        default: true
+        type: boolean
+      publish_crates:
+        description: "Publish Rust (calck-core) to crates.io"
+        required: false
+        default: false
+        type: boolean
+      publish_pypi:
+        description: "Publish Python (calck-auth) to PyPI"
+        required: false
+        default: false
+        type: boolean
+      publish_npm:
+        description: "Publish TypeScript (@calck/core) to npm"
+        required: false
+        default: false
+        type: boolean
+      publish_nuget:
+        description: "Publish .NET (Calck.Auth) to NuGet"
+        required: false
+        default: false
+        type: boolean
+      publish_maven:
+        description: "Publish Java (io.calck.auth) to Maven Central"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  github-release:
+    if: github.event_name == 'push' || inputs.create_github_release == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version || github.ref_name }}
+          files: |
+            vectors/vectors_v1.json
+          generate_release_notes: true
+
+  publish-crates:
+    if: inputs.publish_crates == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo publish -p calck-core --token ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  publish-pypi:
+    if: inputs.publish_pypi == true
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build
+      - env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: twine upload dist/*
+
+  publish-npm:
+    if: inputs.publish_npm == true
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          registry-url: "https://registry.npmjs.org"
+      - run: npm install
+      - run: npm run build
+      - env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
+
+  publish-nuget:
+    if: inputs.publish_nuget == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet pack packages/dotnet/src/Calck.Auth/Calck.Auth.csproj -c Release -o ./nupkg
+      - run: dotnet nuget push ./nupkg/*.nupkg --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json
+
+  publish-maven:
+    if: inputs.publish_maven == true
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/java
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+          server-id: ossrh
+          server-username: MAVEN_USERNAME
+          server-password: MAVEN_PASSWORD
+      - env:
+          MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME }}
+          MAVEN_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
+        run: mvn -B deploy -DskipTests

@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CALCK — CAP Auth Lock v1 Debugger</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --bg-elevated: #111827;
+      --bg-input: #0b1120;
+      --border: #1f2937;
+      --border-focus: #3b82f6;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #3b82f6;
+      --c-ver: #fb7185;
+      --c-sess: #c084fc;
+      --c-epoch: #60a5fa;
+      --c-seq: #fbbf24;
+      --c-sig: #34d399;
+      --valid-bg: rgba(16, 185, 129, 0.12);
+      --valid-border: rgba(52, 211, 153, 0.45);
+      --invalid-bg: rgba(244, 63, 94, 0.12);
+      --invalid-border: rgba(251, 113, 133, 0.45);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at top center, #111827 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    header {
+      padding: 16px 32px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(17, 24, 39, 0.85);
+      backdrop-filter: blur(10px);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 8px;
+      background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+      display: grid; place-items: center; font-weight: 800; font-size: 14px; color: #fff;
+      box-shadow: 0 4px 14px rgba(59, 130, 246, 0.35);
+    }
+    .brand h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.2px; }
+    .brand p { margin: 0; font-size: 12px; color: var(--muted); }
+    .header-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .pill {
+      font-size: 12px; font-weight: 600; color: var(--c-sig);
+      background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(52, 211, 153, 0.3);
+      padding: 5px 11px; border-radius: 999px;
+    }
+    .preset-select {
+      width: auto; padding: 6px 12px; font-size: 12px; font-family: var(--sans);
+      background: var(--bg-input); border: 1px solid var(--border); color: var(--text); border-radius: 8px;
+    }
+    .container { max-width: 1360px; margin: 0 auto; padding: 24px 28px 48px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+    @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    }
+    .card-header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+    }
+    .card-header h2 {
+      margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.9px; color: var(--muted);
+    }
+    label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin: 12px 0 5px; }
+    input, textarea, select {
+      width: 100%;
+      background: var(--bg-input);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      transition: border-color 0.15s ease;
+    }
+    input:focus, textarea:focus, select:focus { outline: none; border-color: var(--border-focus); }
+    textarea { resize: vertical; min-height: 76px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .token-box {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 13px;
+      word-break: break-all;
+      line-height: 1.6;
+    }
+    .legend { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 11px; color: var(--muted); }
+    .legend span::before { content: "● "; }
+    .seg-ver { color: var(--c-ver); font-weight: 700; }
+    .seg-sess { color: var(--c-sess); }
+    .seg-epoch { color: var(--c-epoch); font-weight: 600; }
+    .seg-seq { color: var(--c-seq); font-weight: 600; }
+    .seg-sig { color: var(--c-sig); }
+    .decoded-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+    .stat {
+      background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+    }
+    .stat-label { font-size: 10.5px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.6px; }
+    .stat-val { font-family: var(--mono); font-size: 13px; font-weight: 600; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; }
+    .badge {
+      margin-top: 16px; padding: 13px 16px; border-radius: 10px;
+      font-weight: 700; text-align: center; font-size: 14px; letter-spacing: 0.3px;
+    }
+    .badge.valid { background: var(--valid-bg); border: 1px solid var(--valid-border); color: var(--c-sig); }
+    .badge.invalid { background: var(--invalid-bg); border: 1px solid var(--invalid-border); color: var(--c-ver); }
+    pre {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      margin: 6px 0 0;
+      color: #e5e7eb;
+    }
+    .btn-row { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+    .btn {
+      background: #2563eb; color: #fff; border: none; border-radius: 8px;
+      padding: 9px 15px; cursor: pointer; font-weight: 600; font-size: 12.5px;
+      transition: background 0.15s ease;
+    }
+    .btn:hover { background: #1d4ed8; }
+    .btn-secondary {
+      background: transparent; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 12px; cursor: pointer; font-size: 12px; font-weight: 500;
+    }
+    .btn-secondary:hover { background: rgba(255, 255, 255, 0.05); }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .tab-btn {
+      background: var(--bg-input); color: var(--muted); border: 1px solid var(--border);
+      border-radius: 8px; padding: 7px 14px; cursor: pointer; font-size: 12.5px; font-weight: 500;
+    }
+    .tab-btn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">CK</div>
+      <div>
+        <h1>CALCK — CAP Auth Lock v1 Debugger</h1>
+        <p>Contextual Request Signing · X25519 + HKDF-SHA256 + HMAC-SHA256</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <select id="presetSelect" class="preset-select" title="Load test vector">
+        <option value="">Load Vector Preset...</option>
+        <option value="seq1">Vector: request_seq_1</option>
+        <option value="seq2">Vector: request_seq_2</option>
+        <option value="seq3">Vector: request_seq_3 (Query)</option>
+      </select>
+      <span class="pill">100% Local · WebCrypto</span>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="grid">
+      <!-- LEFT PANEL -->
+      <div class="card">
+        <div class="card-header">
+          <h2>Encoded Token &amp; Request Context</h2>
+          <button class="btn-secondary" id="copyTokenBtn">Copy Token</button>
+        </div>
+
+        <div class="token-box" id="tokenColored"></div>
+        <div class="legend">
+          <span class="seg-ver">Version</span>
+          <span class="seg-sess">Session ID</span>
+          <span class="seg-epoch">Epoch</span>
+          <span class="seg-seq">Seq</span>
+          <span class="seg-sig">HMAC Signature</span>
+        </div>
+
+        <label for="tokenInput">Compact Token (CALCK1.&lt;session_id&gt;.&lt;epoch&gt;.&lt;seq&gt;.&lt;sig&gt;)</label>
+        <textarea id="tokenInput">CALCK1.sess_calck_v1_demo_001.1.1.REPLACE_WITH_SIG</textarea>
+
+        <div class="row">
+          <div>
+            <label for="methodInput">HTTP Method</label>
+            <select id="methodInput">
+              <option>POST</option><option>GET</option><option>PUT</option><option>DELETE</option><option>PATCH</option>
+            </select>
+          </div>
+          <div>
+            <label for="tsInput">Timestamp (UTC Unix)</label>
+            <input id="tsInput" value="1700000001" />
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="pathInput">Canonical Path</label>
+            <input id="pathInput" value="/api/v1/session" />
+          </div>
+          <div>
+            <label for="queryInput">Sorted Query String (RFC 3986)</label>
+            <input id="queryInput" value="" placeholder="a=0&a=1%2F2" />
+          </div>
+        </div>
+
+        <label for="bodyInput">Request Body (UTF-8)</label>
+        <textarea id="bodyInput">{"action":"login","device":"web"}</textarea>
+
+        <label for="prevHashInput">prev_sig_sha256_hex (auto for seq=1, or paste sha256(prev_sig))</label>
+        <input id="prevHashInput" value="" placeholder="Auto-computed for seq=1" />
+
+        <div class="btn-row">
+          <button class="btn" id="signBtn">Sign &amp; Update Token</button>
+        </div>
+      </div>
+
+      <!-- RIGHT PANEL -->
+      <div class="card">
+        <div class="card-header">
+          <h2>Decoded &amp; Live Verification</h2>
+          <button class="btn-secondary" id="copyCanonicalBtn">Copy Canonical</button>
+        </div>
+
+        <div class="decoded-grid">
+          <div class="stat">
+            <div class="stat-label">Session ID</div>
+            <div class="stat-val seg-sess" id="decSession">-</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Epoch</div>
+            <div class="stat-val seg-epoch" id="decEpoch">-</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Sequence</div>
+            <div class="stat-val seg-seq" id="decSeq">-</div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="kReqFormat">K_req Format</label>
+            <select id="kReqFormat">
+              <option value="hex">Hex (64 chars)</option>
+              <option value="b64url">Base64URL (no pad)</option>
+            </select>
+          </div>
+          <div>
+            <label for="kReqInput">K_req Key (32 bytes)</label>
+            <input id="kReqInput" value="1111111111111111111111111111111111111111111111111111111111111111" />
+          </div>
+        </div>
+
+        <label>body_sha256_hex</label>
+        <pre id="bodyHashOut"></pre>
+
+        <label>canonical_payload (10 lines, LF-separated)</label>
+        <pre id="canonicalOut"></pre>
+
+        <label>Computed HMAC-SHA256 (Base64URL no pad)</label>
+        <pre id="computedSigOut"></pre>
+
+        <div id="verifyBadge" class="badge invalid">Signature Mismatch</div>
+      </div>
+    </div>
+
+    <!-- BOTTOM SDKs SECTION -->
+    <div class="card" style="margin-top: 22px;">
+      <div class="card-header">
+        <h2>Official SDKs (Clean Native Implementations)</h2>
+        <button class="btn-secondary" id="copySdkBtn">Copy Snippet</button>
+      </div>
+      <div class="tabs" id="sdkTabs">
+        <button class="tab-btn active" data-lang="rust">Rust</button>
+        <button class="tab-btn" data-lang="python">Python</button>
+        <button class="tab-btn" data-lang="dotnet">.NET</button>
+        <button class="tab-btn" data-lang="ts">TypeScript</button>
+        <button class="tab-btn" data-lang="java">Java 17+</button>
+      </div>
+      <pre id="sdkCode"></pre>
+    </div>
+  </div>
+
+  <script>
+    const SDK_SNIPPETS = {
+      rust: `// Cargo.toml: calck-core = "0.1"
+use calck_core::{CalckSession, derive_initial_keys, x25519_shared_secret};
+
+let shared = x25519_shared_secret(&client_priv, &server_pub);
+let (k_req, k_epoch) = derive_initial_keys(&shared, &challenge_nonce);
+let mut session = CalckSession::new("sess_001", k_req, k_epoch);
+let (token, _payload) = session.sign_request(1700000001, "POST", "/api/v1/session", "", b"{}");
+println!("Authorization: {}", token.to_compact_string());`,
+      python: `# pip install calck-auth
+from calck_auth import CalckSession, derive_initial_keys
+
+k_req, k_epoch = derive_initial_keys(shared_secret, challenge_nonce)
+session = CalckSession("sess_001", k_req, k_epoch)
+token, _ = session.sign_request(1700000001, "POST", "/api/v1/session", "", b"{}")`,
+      dotnet: `// dotnet add package Calck.Auth
+using Calck.Auth;
+
+var (kReq, kEpoch) = CalckCrypto.DeriveInitialKeys(sharedSecret, challengeNonce);
+var session = new CalckSession("sess_001", kReq, kEpoch);
+var (token, _) = session.SignRequest(1700000001, "POST", "/api/v1/session", "", Array.Empty<byte>());`,
+      ts: `// npm install @calck/core @noble/curves @noble/hashes
+import { CalckSession, deriveInitialKeys } from '@calck/core';
+
+const { kReq, kEpoch } = deriveInitialKeys(sharedSecret, challengeNonce);
+const session = new CalckSession('sess_001', kReq, kEpoch);
+const { token } = session.signRequest(1700000001, 'POST', '/api/v1/session', '', new Uint8Array());`,
+      java: `// Maven: io.calck:calck-auth:0.1.0
+import io.calck.auth.*;
+
+var keys = CalckCrypto.deriveInitialKeys(sharedSecret, challengeNonce);
+var session = new CalckSession("sess_001", keys.kReq(), keys.kEpoch());
+var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new byte[0]);`
+    };
+
+    const PRESETS = {
+      seq1: {
+        token: "CALCK1.sess_calck_v1_demo_001.1.1.REPLACE_WITH_SIG",
+        method: "POST", ts: "1700000001", path: "/api/v1/session", query: "",
+        body: '{"action":"login","device":"web"}', prevHash: ""
+      },
+      seq2: {
+        token: "CALCK1.sess_calck_v1_demo_001.1.2.REPLACE_WITH_SIG",
+        method: "GET", ts: "1700000002", path: "/api/v1/profile", query: "",
+        body: "", prevHash: ""
+      },
+      seq3: {
+        token: "CALCK1.sess_calck_v1_demo_001.1.3.REPLACE_WITH_SIG",
+        method: "PUT", ts: "1700000003", path: "/api/v1/orders", query: "a=0&a=1%2F2&z=hello%20world",
+        body: '{"amount":250}', prevHash: ""
+      }
+    };
+
+    const enc = new TextEncoder();
+    const toHex = (buf) => Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    const toB64Url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const fromHex = (hex) => new Uint8Array((hex.match(/.{1,2}/g) || []).map(b => parseInt(b, 16)));
+    const fromB64Url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+
+    async function sha256Hex(bytes) {
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      return toHex(hash);
+    }
+
+    async function hmacB64Url(keyBytes, message) {
+      const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      const sig = await crypto.subtle.sign('HMAC', key, enc.encode(message));
+      return toB64Url(sig);
+    }
+
+    function renderColoredToken(raw) {
+      const parts = raw.trim().split('.');
+      const cls = ['seg-ver', 'seg-sess', 'seg-epoch', 'seg-seq', 'seg-sig'];
+      document.getElementById('tokenColored').innerHTML = parts
+        .map((p, i) => `<span class="${cls[i] || ''}">${p.replace(/</g, '&lt;')}</span>`)
+        .join('<span style="color:#6b7280">.</span>');
+    }
+
+    async function updateAll(signMode = false) {
+      const rawToken = document.getElementById('tokenInput').value.trim();
+      renderColoredToken(rawToken);
+      const parts = rawToken.split('.');
+      const sessionId = parts[1] || '';
+      const epoch = parts[2] || '1';
+      const seq = parts[3] || '1';
+      const sig = parts[4] || '';
+
+      document.getElementById('decSession').textContent = sessionId || '-';
+      document.getElementById('decEpoch').textContent = epoch || '-';
+      document.getElementById('decSeq').textContent = seq || '-';
+
+      const method = document.getElementById('methodInput').value.toUpperCase();
+      const ts = document.getElementById('tsInput').value.trim();
+      const path = document.getElementById('pathInput').value.trim() || '/';
+      const query = document.getElementById('queryInput').value.trim();
+      const bodyStr = document.getElementById('bodyInput').value;
+      const bodyHash = await sha256Hex(enc.encode(bodyStr));
+      document.getElementById('bodyHashOut').textContent = bodyHash;
+
+      let prevHash = document.getElementById('prevHashInput').value.trim();
+      if (!prevHash && seq === '1') {
+        prevHash = await sha256Hex(enc.encode(sessionId));
+      }
+
+      const canonical = [
+        'calck-v1', sessionId, epoch, seq, ts, method, path, query, bodyHash, prevHash
+      ].join('\n');
+      document.getElementById('canonicalOut').textContent = canonical;
+
+      try {
+        const fmt = document.getElementById('kReqFormat').value;
+        const kRaw = document.getElementById('kReqInput').value.trim();
+        const kBytes = fmt === 'hex' ? fromHex(kRaw) : fromB64Url(kRaw);
+        const computedSig = await hmacB64Url(kBytes, canonical);
+        document.getElementById('computedSigOut').textContent = computedSig;
+
+        if (signMode && parts.length >= 4) {
+          const newToken = `CALCK1.${sessionId}.${epoch}.${seq}.${computedSig}`;
+          document.getElementById('tokenInput').value = newToken;
+          renderColoredToken(newToken);
+          document.getElementById('verifyBadge').className = 'badge valid';
+          document.getElementById('verifyBadge').textContent = 'Signature Valid';
+          return;
+        }
+
+        const badge = document.getElementById('verifyBadge');
+        if (sig && sig === computedSig) {
+          badge.className = 'badge valid';
+          badge.textContent = 'Signature Valid';
+        } else {
+          badge.className = 'badge invalid';
+          badge.textContent = 'Signature Mismatch';
+        }
+      } catch (e) {
+        document.getElementById('computedSigOut').textContent = 'Invalid key';
+        document.getElementById('verifyBadge').className = 'badge invalid';
+        document.getElementById('verifyBadge').textContent = 'Signature Mismatch';
+      }
+    }
+
+    ['tokenInput', 'methodInput', 'tsInput', 'pathInput', 'queryInput', 'bodyInput', 'prevHashInput', 'kReqFormat', 'kReqInput']
+      .forEach(id => document.getElementById(id).addEventListener('input', () => updateAll(false)));
+    document.getElementById('signBtn').addEventListener('click', () => updateAll(true));
+
+    document.getElementById('presetSelect').addEventListener('change', (e) => {
+      const p = PRESETS[e.target.value];
+      if (!p) return;
+      document.getElementById('tokenInput').value = p.token;
+      document.getElementById('methodInput').value = p.method;
+      document.getElementById('tsInput').value = p.ts;
+      document.getElementById('pathInput').value = p.path;
+      document.getElementById('queryInput').value = p.query;
+      document.getElementById('bodyInput').value = p.body;
+      document.getElementById('prevHashInput').value = p.prevHash;
+      updateAll(true);
+    });
+
+    document.getElementById('copyTokenBtn').addEventListener('click', () => {
+      navigator.clipboard?.writeText(document.getElementById('tokenInput').value.trim());
+    });
+    document.getElementById('copyCanonicalBtn').addEventListener('click', () => {
+      navigator.clipboard?.writeText(document.getElementById('canonicalOut').textContent);
+    });
+    document.getElementById('copySdkBtn').addEventListener('click', () => {
+      navigator.clipboard?.writeText(document.getElementById('sdkCode').textContent);
+    });
+
+    document.getElementById('sdkTabs').addEventListener('click', (e) => {
+      if (!e.target.dataset.lang) return;
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      e.target.classList.add('active');
+      document.getElementById('sdkCode').textContent = SDK_SNIPPETS[e.target.dataset.lang];
+    });
+    document.getElementById('sdkCode').textContent = SDK_SNIPPETS.rust;
+    updateAll(false);
+  </script>
+</body>
+</html>

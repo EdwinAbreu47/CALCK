@@ -1,0 +1,90 @@
+# CAP Auth Lock (CALCK) v1 — Protocol Specification
+
+## 1. Overview
+**CAP Auth Lock (CALCK)** is a stateful session authentication and contextual HTTP request-signing protocol. Every request is bound to:
+- An established **X25519** session keypair.
+- A **HKDF-SHA256** derived request key (`K_req`) and epoch key (`K_epoch`).
+- A strict **canonical payload** covering method, path, sorted query string, body SHA-256, timestamp, and previous signature hash.
+- A **sliding window** (`window_size = 5`) to tolerate concurrent in-flight requests while preventing replay attacks.
+- **Epoch rotation** to periodically refresh `K_req` without re-running the X25519 handshake.
+
+---
+
+## 2. Cryptographic Primitives (Mandatory)
+All implementations (Rust, Python, .NET, TypeScript, Java) MUST use these exact primitives:
+
+| Primitive | Algorithm / Format |
+| :--- | :--- |
+| Key Exchange | **X25519** (32-byte raw public/private keys) |
+| Key Derivation | **HKDF-SHA256** (RFC 5869) |
+| Hashing | **SHA-256** encoded as 64-character lowercase hexadecimal |
+| Request MAC | **HMAC-SHA256** over UTF-8 `canonical_payload` |
+| Signature Encoding | **Base64URL without padding** (`=` omitted, `-` and `_` alphabet) |
+
+---
+
+## 3. Handshake & Key Derivation
+1. Client and Server exchange 32-byte raw **X25519** public keys.
+2. Both compute the 32-byte shared secret:
+   `shared_secret = X25519(local_private_key, remote_public_key)`
+3. Server provides a 32-byte `challenge_nonce` and `session_id` (UTF-8 string).
+4. Both derive the initial keys using **HKDF-SHA256** with `ikm = shared_secret` and `salt = challenge_nonce`:
+   - `K_req   = HKDF-SHA256(ikm=shared_secret, salt=challenge_nonce, info=b"calck-v1-req",   len=32)`
+   - `K_epoch = HKDF-SHA256(ikm=shared_secret, salt=challenge_nonce, info=b"calck-v1-epoch", len=32)`
+
+---
+
+## 4. Token Format & HTTP Headers
+
+### 4.1 Compact Token
+```text
+CALCK1.<session_id>.<epoch>.<seq>.<sig>
+```
+Used in the HTTP `Authorization` header:
+```http
+Authorization: CALCK1.<session_id>.<epoch>.<seq>.<sig>
+```
+- `CALCK1`: Fixed protocol version prefix.
+- `session_id`: Session identifier (must not contain `.`).
+- `epoch`: Unsigned integer (`u64`, starting at `1`).
+- `seq`: Unsigned integer (`u64`, starting at `1` per epoch).
+- `sig`: Base64URL-no-pad encoded 32-byte HMAC-SHA256 signature.
+
+### 4.2 Explicit HTTP Headers (Alternative / Companion)
+| Header | Description |
+| :--- | :--- |
+| `X-Calck-Session` | `session_id` |
+| `X-Calck-Epoch` | `epoch` (decimal string) |
+| `X-Calck-Seq` | `seq` (decimal string) |
+| `X-Calck-Ts` | `timestamp_utc_unix` (seconds since Unix epoch) |
+| `X-Calck-Body-Hash` | `body_sha256_hex` (64 lowercase hex chars) |
+| `X-Calck-Prev-Hash` | `prev_sig_sha256_hex` (64 lowercase hex chars) |
+| `X-Calck-Sig` | `sig` (Base64URL without padding) |
+
+---
+
+## 5. Continuity, Sliding Window & Replay Protection
+- Each epoch starts with `seq = 1`.
+- For `seq == 1`, `prev_sig_sha256_hex = sha256_hex(session_id_utf8)`.
+- For `seq > 1`, `prev_sig_sha256_hex = sha256_hex(prev_sig_utf8)`, where `prev_sig_utf8` is the Base64URL signature string of the preceding request (`seq - 1`).
+- **Sliding Window (`window_size = 5` by default):**
+  - The server tracks `highest_seq` and a bitmap/set of seen `seq` values within `[highest_seq - window_size + 1, highest_seq]`.
+  - If `seq` has already been seen -> reject with `REPLAY_DETECTED`.
+  - If `highest_seq >= window_size` and `seq <= highest_seq - window_size` -> reject with `OUT_OF_WINDOW`.
+
+---
+
+## 6. Epoch Rotation
+When rotating from `epoch` to `epoch_number = epoch + 1`:
+```text
+K_req_next = HKDF-SHA256(
+    ikm  = K_epoch,
+    salt = session_id.encode("utf-8"),
+    info = ("calck-v1-epoch-" + str(epoch_number)).encode("utf-8"),
+    len  = 32
+)
+```
+Upon rotation:
+- `epoch` increments to `epoch_number`.
+- `seq` resets to `1` (or continues per session policy, with `seq == 1` anchored to `sha256_hex(session_id)`).
+- `K_req` is replaced by `K_req_next`.

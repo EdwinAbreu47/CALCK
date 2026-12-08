@@ -1,0 +1,49 @@
+# CAP Auth Lock (CALCK) v1
+
+**CAP Auth Lock (CALCK)** is a stateful session authentication and contextual HTTP request-signing protocol. It follows a **"Clean Native Implementation per Language + Shared JSON Test Vectors"** architecture across 5 ecosystems, with Rust serving as the official reference implementation.
+
+---
+
+## Core Cryptographic Primitives
+- **Key Exchange:** X25519 (32-byte raw keys)
+- **Key Derivation:** HKDF-SHA256 (`salt = challenge_nonce`, `info = "calck-v1-req"` / `"calck-v1-epoch"`)
+- **Hashing:** SHA-256 (64-char lowercase hex)
+- **Request Signature:** HMAC-SHA256 over UTF-8 `canonical_payload`, encoded as Base64URL without padding
+- **Replay & Concurrency:** Sliding window (`window_size = 5`) + epoch key rotation
+
+---
+
+## Monorepo Structure
+
+| Path | Description |
+| :--- | :--- |
+| [`/spec`](spec/PROTOCOL.md) | Formal protocol specification (`PROTOCOL.md`, `CANONICALIZATION.md`, `ERRORS.md`, `ARCHITECTURE.md`) |
+| [`/docs/index.html`](docs/index.html) | Interactive `jwt.io`-style debugger (100% local WebCrypto) |
+| [`/vectors`](vectors/vectors_v1.json) | Rust test vector generator and official `vectors_v1.json` |
+| [`/packages/rust`](packages/rust) | Reference crate `calck-core` |
+| [`/packages/python`](packages/python) | `calck-auth` + Django REST Framework (`CalckAuthentication`) |
+| [`/packages/typescript`](packages/typescript) | `@calck/core` + Ionic/Angular `HttpInterceptor` |
+| [`/packages/dotnet`](packages/dotnet) | `Calck.Auth` (.NET 10 / `System.Security.Cryptography`) |
+| [`/packages/java`](packages/java) | `io.calck.auth` (Java 17+ / `javax.crypto` & `java.security`) |
+| [`/scripts/verify_all.ps1`](scripts/verify_all.ps1) | Global verification script for all 5 ecosystems |
+
+---
+
+## Running Tests
+
+```powershell
+# Run all available ecosystem test suites
+./scripts/verify_all.ps1
+```
+
+Or individually:
+- **Rust:** `cargo test --workspace`
+- **TypeScript:** `cd packages/typescript && npm test`
+- **.NET:** `dotnet test packages/dotnet/tests/Calck.Auth.Tests/Calck.Auth.Tests.csproj`
+- **Python:** `cd packages/python && pytest`
+- **Java:** `cd packages/java && mvn test`
+
+---
+
+## License
+MIT — see [LICENSE](LICENSE).

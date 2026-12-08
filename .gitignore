@@ -1,0 +1,35 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Node / TypeScript
+node_modules/
+packages/typescript/dist/
+npm-debug.log*
+
+# .NET
+**/bin/
+**/obj/
+nupkg/
+*.user
+*.suo
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+packages/python/build/
+packages/python/dist/
+.venv/
+venv/
+
+# Java / Maven
+packages/java/target/
+*.class
+
+# OS & IDEs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

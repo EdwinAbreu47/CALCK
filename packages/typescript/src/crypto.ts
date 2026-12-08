@@ -1,0 +1,65 @@
+import { x25519 } from "@noble/curves/ed25519";
+import { hkdf } from "@noble/hashes/hkdf";
+import { hmac } from "@noble/hashes/hmac";
+import { sha256 } from "@noble/hashes/sha256";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
+
+export function sha256Hex(data: Uint8Array): string {
+  return bytesToHex(sha256(data));
+}
+
+export function x25519SharedSecret(privateKey: Uint8Array, remotePublicKey: Uint8Array): Uint8Array {
+  return x25519.getSharedSecret(privateKey, remotePublicKey);
+}
+
+export function hkdfSha25632(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array): Uint8Array {
+  return hkdf(sha256, ikm, salt, info, 32);
+}
+
+export function deriveInitialKeys(
+  sharedSecret: Uint8Array,
+  challengeNonce: Uint8Array
+): { kReq: Uint8Array; kEpoch: Uint8Array } {
+  const kReq = hkdfSha25632(sharedSecret, challengeNonce, utf8ToBytes("calck-v1-req"));
+  const kEpoch = hkdfSha25632(sharedSecret, challengeNonce, utf8ToBytes("calck-v1-epoch"));
+  return { kReq, kEpoch };
+}
+
+export function deriveEpochKey(
+  kEpoch: Uint8Array,
+  sessionId: string,
+  epochNumber: number | bigint
+): Uint8Array {
+  return hkdfSha25632(
+    kEpoch,
+    utf8ToBytes(sessionId),
+    utf8ToBytes(`calck-v1-epoch-${epochNumber}`)
+  );
+}
+
+export function toBase64UrlNoPad(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function signHmacB64Url(kReq: Uint8Array, canonicalPayload: string): string {
+  const mac = hmac(sha256, kReq, utf8ToBytes(canonicalPayload));
+  return toBase64UrlNoPad(mac);
+}
+
+export function verifyHmacB64Url(
+  kReq: Uint8Array,
+  canonicalPayload: string,
+  sigB64Url: string
+): boolean {
+  const expected = signHmacB64Url(kReq, canonicalPayload);
+  if (expected.length !== sigB64Url.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) {
+    diff |= expected.charCodeAt(i) ^ sigB64Url.charCodeAt(i);
+  }
+  return diff === 0;
+}

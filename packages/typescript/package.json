@@ -1,0 +1,25 @@
+{
+  "name": "@calck/core",
+  "version": "0.1.0",
+  "description": "TypeScript/Browser/Ionic/Angular implementation of CAP Auth Lock (CALCK) v1",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test tests/vectors.test.mjs"
+  },
+  "dependencies": {
+    "@noble/curves": "^1.8.1",
+    "@noble/hashes": "^1.7.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  }
+}
