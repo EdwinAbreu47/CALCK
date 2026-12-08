@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "calck-benchmarks"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+base64 = "0.22"
+calck-core = { path = "../packages/rust" }
+hmac = "0.12"
+sha2 = "0.10"
