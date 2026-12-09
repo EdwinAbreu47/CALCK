@@ -8,6 +8,12 @@ export function sha256Hex(data: Uint8Array): string {
   return bytesToHex(sha256(data));
 }
 
+export function generateX25519Keypair(): { privateKey: Uint8Array; publicKey: Uint8Array } {
+  const privateKey = x25519.utils.randomPrivateKey();
+  const publicKey = x25519.getPublicKey(privateKey);
+  return { privateKey, publicKey };
+}
+
 export function x25519SharedSecret(privateKey: Uint8Array, remotePublicKey: Uint8Array): Uint8Array {
   return x25519.getSharedSecret(privateKey, remotePublicKey);
 }

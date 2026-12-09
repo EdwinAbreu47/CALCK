@@ -49,6 +49,10 @@ public class CalckSession {
     }
 
     public void verifyRequest(CalckToken token, long timestampUtcUnix, String method, String path, String sortedQueryString, byte[] body) {
+        verifyRequest(token, timestampUtcUnix, method, path, sortedQueryString, body, null);
+    }
+
+    public void verifyRequest(CalckToken token, long timestampUtcUnix, String method, String path, String sortedQueryString, byte[] body, String prevSigHashOverride) {
         if (!token.sessionId().equals(sessionId)) {
             throw new CalckException("INVALID_TOKEN_FORMAT", "session_id mismatch");
         }
@@ -62,7 +66,9 @@ public class CalckSession {
             throw new CalckException("OUT_OF_WINDOW", "seq " + token.seq() + " outside sliding window");
         }
         String bodyHash = CalckCrypto.sha256Hex(body);
-        String prevHash = CalckCanonical.computePrevSigHash(sessionId, token.seq(), lastSig);
+        String prevHash = prevSigHashOverride != null
+                ? prevSigHashOverride
+                : CalckCanonical.computePrevSigHash(sessionId, token.seq(), lastSig);
         String payload = CalckCanonical.buildCanonicalPayload(
                 sessionId, token.epoch(), token.seq(), timestampUtcUnix, method, path, sortedQueryString, bodyHash, prevHash);
         if (!CalckCrypto.verifyHmacB64Url(kReq, payload, token.sig())) {

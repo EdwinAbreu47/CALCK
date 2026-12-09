@@ -6,6 +6,8 @@ import javax.crypto.spec.SecretKeySpec;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
+import java.security.interfaces.XECPrivateKey;
+import java.security.interfaces.XECPublicKey;
 import java.security.spec.*;
 import java.util.Arrays;
 import java.util.Base64;
@@ -14,6 +16,25 @@ public final class CalckCrypto {
     private CalckCrypto() {}
 
     public record InitialKeys(byte[] kReq, byte[] kEpoch) {}
+    public record KeyPairBytes(byte[] privateKey, byte[] publicKey) {}
+
+    public static KeyPairBytes generateX25519Keypair() {
+        try {
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance("X25519");
+            KeyPair kp = kpg.generateKeyPair();
+            XECPrivateKey priv = (XECPrivateKey) kp.getPrivate();
+            XECPublicKey pub = (XECPublicKey) kp.getPublic();
+            byte[] privBytes = priv.getScalar().orElseThrow();
+            byte[] be = pub.getU().toByteArray();
+            byte[] pubLe = new byte[32];
+            for (int i = 0; i < be.length && i < 32; i++) {
+                pubLe[i] = be[be.length - 1 - i];
+            }
+            return new KeyPairBytes(privBytes, pubLe);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("X25519 keygen failed", e);
+        }
+    }
 
     public static String sha256Hex(byte[] data) {
         try {

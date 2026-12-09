@@ -31,12 +31,14 @@ export function createCalckInterceptor(getSession: () => CalckSession | null) {
           : utf8ToBytes(typeof req.body === "string" ? req.body : JSON.stringify(req.body));
 
     const ts = Math.floor(Date.now() / 1000);
-    const { token } = session.signRequest(ts, req.method, urlObj.pathname, sortedQuery, bodyBytes);
+    const { token, canonicalPayload } = session.signRequest(ts, req.method, urlObj.pathname, sortedQuery, bodyBytes);
+    const prevHash = canonicalPayload.split("\n")[9];
 
     const signedReq = req.clone({
       setHeaders: {
         Authorization: token.toCompactString(),
         "X-Calck-Ts": String(ts),
+        "X-Calck-Prev-Hash": prevHash,
       },
     });
     return next(signedReq);

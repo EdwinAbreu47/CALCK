@@ -1,10 +1,18 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
+use rand_core::OsRng;
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 
 type HmacSha256 = Hmac<Sha256>;
+
+/// Generates a fresh 32-byte raw X25519 keypair (private, public).
+pub fn generate_x25519_keypair() -> ([u8; 32], [u8; 32]) {
+    let secret = StaticSecret::random_from_rng(OsRng);
+    let public = PublicKey::from(&secret);
+    (secret.to_bytes(), public.to_bytes())
+}
 
 /// Computes lowercase hex SHA-256 of the given bytes (64 characters).
 pub fn sha256_hex(data: &[u8]) -> String {

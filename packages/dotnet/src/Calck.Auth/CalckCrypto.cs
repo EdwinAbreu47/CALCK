@@ -15,6 +15,15 @@ public static class CalckCrypto
         return Convert.ToHexStringLower(hash);
     }
 
+    public static (byte[] PrivateKey, byte[] PublicKey) GenerateX25519Keypair()
+    {
+        var priv = RandomNumberGenerator.GetBytes(32);
+        var basePoint = new byte[32];
+        basePoint[0] = 9;
+        var pub = X25519SharedSecret(priv, basePoint);
+        return (priv, pub);
+    }
+
     /// <summary>RFC 7748 X25519 scalar multiplication (32-byte raw keys).</summary>
     public static byte[] X25519SharedSecret(byte[] privateKey, byte[] remotePublicKey)
     {

@@ -6,8 +6,8 @@ pub mod token;
 
 pub use canonical::{build_canonical_payload, canonicalize_query, compute_prev_sig_hash, rfc3986_encode};
 pub use crypto::{
-    derive_epoch_key, derive_initial_keys, hkdf_sha256_32, sha256_hex, sign_hmac_b64url,
-    verify_hmac_b64url, x25519_shared_secret,
+    derive_epoch_key, derive_initial_keys, generate_x25519_keypair, hkdf_sha256_32, sha256_hex,
+    sign_hmac_b64url, verify_hmac_b64url, x25519_shared_secret,
 };
 pub use error::CalckError;
 pub use session::CalckSession;
