@@ -27,3 +27,13 @@ class OutOfWindowError(CalckError):
 class EpochMismatchError(CalckError):
     def __init__(self, expected: int, got: int):
         super().__init__("EPOCH_MISMATCH", f"expected {expected}, got {got}")
+
+
+class BodyHashMismatchError(CalckError):
+    def __init__(self):
+        super().__init__("BODY_HASH_MISMATCH")
+
+
+class TimestampExpiredError(CalckError):
+    def __init__(self):
+        super().__init__("TIMESTAMP_EXPIRED")

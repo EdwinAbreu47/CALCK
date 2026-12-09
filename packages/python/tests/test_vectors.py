@@ -89,3 +89,43 @@ def test_all_v1_vectors():
     with pytest.raises(CalckError) as exc_tamper:
         fresh_s.verify_request(tok_t, 1700000020, "POST", "/api/v1/transfer", "", v8["tampered_body_utf8"].encode("utf-8"))
     assert exc_tamper.value.code == v8["expected_error_code"]
+
+
+def test_out_of_order_ring_buffer_and_hardening():
+    k_req = b"\x11" * 32
+    k_epoch = b"\x22" * 32
+    client = CalckSession("sess_ooo", k_req, k_epoch, window_size=5, max_clock_skew=60)
+    server = CalckSession("sess_ooo", k_req, k_epoch, window_size=5, max_clock_skew=60)
+
+    t1, _ = client.sign_request(1700000000, "GET", "/a", "", b"")
+    t2, p2 = client.sign_request(1700000001, "GET", "/b", "", b"")
+    t3, p3 = client.sign_request(1700000002, "GET", "/c", "", b"")
+
+    server.verify_request(t1, 1700000000, "GET", "/a", "", b"", now_utc_unix=1700000005)
+    # seq 3 arrives before seq 2
+    prev_hash_3 = p3.split("\n")[9]
+    server.verify_request(t3, 1700000002, "GET", "/c", "", b"", prev_sig_hash_override=prev_hash_3, now_utc_unix=1700000005)
+    # seq 2 arrives after seq 3 and must match pending prev hash
+    prev_hash_2 = p2.split("\n")[9]
+    server.verify_request(t2, 1700000001, "GET", "/b", "", b"", prev_sig_hash_override=prev_hash_2, now_utc_unix=1700000005)
+
+    # Timestamp expired
+    t4, _ = client.sign_request(1700000003, "GET", "/d", "", b"")
+    with pytest.raises(CalckError) as exc_ts:
+        server.verify_request(t4, 1700000003, "GET", "/d", "", b"", now_utc_unix=1700000200)
+    assert exc_ts.value.code == "TIMESTAMP_EXPIRED"
+
+    # Body hash mismatch
+    with pytest.raises(CalckError) as exc_bh:
+        server.verify_request(t4, 1700000003, "GET", "/d", "", b"", now_utc_unix=1700000010, expected_body_hash="0" * 64)
+    assert exc_bh.value.code == "BODY_HASH_MISMATCH"
+
+    # Valid t4 verification before pruning loop
+    server.verify_request(t4, 1700000003, "GET", "/d", "", b"", now_utc_unix=1700000010)
+
+    # Pruning keeps seen_seqs bounded to window_size
+    for i in range(10):
+        ti, _ = client.sign_request(1700000010 + i, "GET", "/p", "", b"")
+        server.verify_request(ti, 1700000010 + i, "GET", "/p", "", b"", now_utc_unix=1700000010 + i)
+    assert len(server.seen_seqs) <= server.window_size
+    assert len(server.recent_sigs) <= server.window_size

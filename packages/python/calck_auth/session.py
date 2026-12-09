@@ -1,25 +1,43 @@
+import time
+
 from .canonical import build_canonical_payload, compute_prev_sig_hash
 from .crypto import derive_epoch_key, sha256_hex, sign_hmac_b64url, verify_hmac_b64url
 from .errors import (
+    BodyHashMismatchError,
     EpochMismatchError,
     InvalidSignatureError,
     InvalidTokenFormatError,
     OutOfWindowError,
     ReplayDetectedError,
+    TimestampExpiredError,
 )
 from .token import CalckToken
 
 
+def _is_valid_sha256_hex(value: str) -> bool:
+    return len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
 class CalckSession:
-    def __init__(self, session_id: str, k_req: bytes, k_epoch: bytes, window_size: int = 5):
+    def __init__(
+        self,
+        session_id: str,
+        k_req: bytes,
+        k_epoch: bytes,
+        window_size: int = 5,
+        max_clock_skew: int | None = None,
+    ):
         self.session_id = session_id
         self.epoch = 1
         self.k_req = k_req
         self.k_epoch = k_epoch
         self.window_size = window_size
+        self.max_clock_skew = max_clock_skew
         self.highest_seq = 0
         self.seen_seqs: set[int] = set()
         self.last_sig: str | None = None
+        self.recent_sigs: dict[int, str] = {}
+        self.pending_prev_hashes: dict[int, str] = {}
 
     def rotate_epoch(self) -> int:
         self.epoch += 1
@@ -27,7 +45,18 @@ class CalckSession:
         self.highest_seq = 0
         self.seen_seqs.clear()
         self.last_sig = None
+        self.recent_sigs.clear()
+        self.pending_prev_hashes.clear()
         return self.epoch
+
+    def _prune_window(self) -> None:
+        if self.highest_seq >= self.window_size:
+            min_keep = self.highest_seq - self.window_size + 1
+            self.seen_seqs = {s for s in self.seen_seqs if s >= min_keep}
+            self.recent_sigs = {s: sig for s, sig in self.recent_sigs.items() if s >= min_keep}
+            self.pending_prev_hashes = {
+                s: h for s, h in self.pending_prev_hashes.items() if s >= min_keep
+            }
 
     def sign_request(
         self,
@@ -47,7 +76,9 @@ class CalckSession:
         sig = sign_hmac_b64url(self.k_req, payload)
         self.highest_seq = seq
         self.seen_seqs.add(seq)
+        self.recent_sigs[seq] = sig
         self.last_sig = sig
+        self._prune_window()
         return CalckToken(self.session_id, self.epoch, seq, sig), payload
 
     def verify_request(
@@ -59,22 +90,45 @@ class CalckSession:
         sorted_query_string: str,
         body: bytes,
         prev_sig_hash_override: str | None = None,
+        now_utc_unix: int | None = None,
+        expected_body_hash: str | None = None,
     ) -> None:
         if token.session_id != self.session_id:
             raise InvalidTokenFormatError("session_id mismatch")
+        if token.seq < 1:
+            raise InvalidTokenFormatError("seq must be >= 1")
         if token.epoch != self.epoch:
             raise EpochMismatchError(self.epoch, token.epoch)
+        if self.max_clock_skew is not None:
+            now = int(time.time()) if now_utc_unix is None else now_utc_unix
+            if abs(now - timestamp_utc_unix) > self.max_clock_skew:
+                raise TimestampExpiredError()
         if token.seq in self.seen_seqs:
             raise ReplayDetectedError(token.seq)
         if self.highest_seq >= self.window_size and token.seq <= self.highest_seq - self.window_size:
             raise OutOfWindowError(token.seq)
 
         body_hash = sha256_hex(body)
-        prev_hash = (
-            prev_sig_hash_override
-            if prev_sig_hash_override is not None
-            else compute_prev_sig_hash(self.session_id, token.seq, self.last_sig)
-        )
+        if expected_body_hash is not None and expected_body_hash.lower() != body_hash:
+            raise BodyHashMismatchError()
+
+        recorded_pending: tuple[int, str] | None = None
+        if token.seq == 1:
+            prev_hash = compute_prev_sig_hash(self.session_id, 1, None)
+        elif (token.seq - 1) in self.recent_sigs:
+            prev_hash = sha256_hex(self.recent_sigs[token.seq - 1].encode("utf-8"))
+        elif prev_sig_hash_override is not None:
+            normalized = prev_sig_hash_override.lower()
+            if not _is_valid_sha256_hex(normalized):
+                raise InvalidSignatureError()
+            min_window = max(0, self.highest_seq - self.window_size) + 1
+            if (token.seq - 1) < min_window or (token.seq - 1) in self.seen_seqs:
+                raise InvalidSignatureError()
+            recorded_pending = (token.seq - 1, normalized)
+            prev_hash = normalized
+        else:
+            prev_hash = compute_prev_sig_hash(self.session_id, token.seq, self.last_sig)
+
         payload = build_canonical_payload(
             self.session_id, token.epoch, token.seq, timestamp_utc_unix,
             method, path, sorted_query_string, body_hash, prev_hash
@@ -82,7 +136,16 @@ class CalckSession:
         if not verify_hmac_b64url(self.k_req, payload, token.sig):
             raise InvalidSignatureError()
 
+        if token.seq in self.pending_prev_hashes:
+            if sha256_hex(token.sig.encode("utf-8")) != self.pending_prev_hashes[token.seq]:
+                raise InvalidSignatureError()
+            del self.pending_prev_hashes[token.seq]
+        if recorded_pending is not None:
+            self.pending_prev_hashes[recorded_pending[0]] = recorded_pending[1]
+
         self.seen_seqs.add(token.seq)
+        self.recent_sigs[token.seq] = token.sig
         if token.seq > self.highest_seq:
             self.highest_seq = token.seq
             self.last_sig = token.sig
+        self._prune_window()

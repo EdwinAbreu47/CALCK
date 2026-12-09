@@ -24,11 +24,12 @@ All implementations (Rust, Python, .NET, TypeScript, Java) MUST use these exact 
 ---
 
 ## 3. Handshake & Key Derivation
-1. Client and Server exchange 32-byte raw **X25519** public keys.
-2. Both compute the 32-byte shared secret:
+1. **Authenticated Caller Requirement:** The handshake endpoint MUST authenticate the caller (e.g. via a verified Bearer/session token, OIDC assertion, or mutual TLS) before binding a `session_id` to a user/principal. Unauthenticated user identifiers (such as raw `user_id` in the request body) MUST NOT be trusted.
+2. Client and Server exchange 32-byte raw **X25519** public keys.
+3. Both compute the 32-byte shared secret:
    `shared_secret = X25519(local_private_key, remote_public_key)`
-3. Server provides a 32-byte `challenge_nonce` and `session_id` (UTF-8 string).
-4. Both derive the initial keys using **HKDF-SHA256** with `ikm = shared_secret` and `salt = challenge_nonce`:
+4. Server provides a 32-byte `challenge_nonce` and `session_id` (UTF-8 string).
+5. Both derive the initial keys using **HKDF-SHA256** with `ikm = shared_secret` and `salt = challenge_nonce`:
    - `K_req   = HKDF-SHA256(ikm=shared_secret, salt=challenge_nonce, info=b"calck-v1-req",   len=32)`
    - `K_epoch = HKDF-SHA256(ikm=shared_secret, salt=challenge_nonce, info=b"calck-v1-epoch", len=32)`
 
@@ -68,9 +69,16 @@ Authorization: CALCK1.<session_id>.<epoch>.<seq>.<sig>
 - For `seq == 1`, `prev_sig_sha256_hex = sha256_hex(session_id_utf8)`.
 - For `seq > 1`, `prev_sig_sha256_hex = sha256_hex(prev_sig_utf8)`, where `prev_sig_utf8` is the Base64URL signature string of the preceding request (`seq - 1`).
 - **Sliding Window (`window_size = 5` by default):**
-  - The server tracks `highest_seq` and a bitmap/set of seen `seq` values within `[highest_seq - window_size + 1, highest_seq]`.
+  - The server tracks `highest_seq` and prunes `seen_seqs` to retain only values within `[highest_seq - window_size + 1, highest_seq]` (bounded $O(\text{window\_size})$ memory per session).
   - If `seq` has already been seen -> reject with `REPLAY_DETECTED`.
   - If `highest_seq >= window_size` and `seq <= highest_seq - window_size` -> reject with `OUT_OF_WINDOW`.
+- **Out-of-Order `prev_sig` Ring Buffer:**
+  - The server maintains a bounded ring buffer `recent_sigs` mapping `seq -> sig` for the active window (plus `highest_seq`) and `pending_prev_hashes` mapping `seq -> expected_sha256_hex`.
+  - If `seq == 1` or `seq - 1` is present in `recent_sigs`, the server MUST compute `prev_sig_sha256_hex` from `session_id` or `recent_sigs[seq - 1]` and ignore any client-supplied `X-Calck-Prev-Hash`.
+  - If `seq > 1` arrives out of order before `seq - 1` (and `seq - 1` is within the active window and not yet seen), the server may use a valid 64-char hex `X-Calck-Prev-Hash` provisionally to verify the HMAC, recording `pending_prev_hashes[seq - 1] = prev_sig_sha256_hex`. When `seq - 1` subsequently arrives, its verified signature MUST satisfy `sha256_hex(sig_{seq-1}) == pending_prev_hashes[seq - 1]`, otherwise `INVALID_SIGNATURE`.
+- **Timestamp & Body Hash Validation:**
+  - When a clock-skew tolerance `max_skew_seconds` (recommended default `60`s) is configured, `|now_utc_unix - timestamp_utc_unix| > max_skew_seconds` MUST be rejected with `TIMESTAMP_EXPIRED`.
+  - If `X-Calck-Body-Hash` is provided, it MUST match `sha256_hex(raw_body)`, otherwise reject with `BODY_HASH_MISMATCH`.
 
 ---
 

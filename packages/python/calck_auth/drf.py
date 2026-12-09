@@ -34,6 +34,7 @@ class CalckAuthentication:
             params = [(k, v) for k, vals in request.GET.lists() for v in vals]
             sorted_q = canonicalize_query(params)
             prev_hash_override = request.META.get("HTTP_X_CALCK_PREV_HASH")
+            body_hash_header = request.META.get("HTTP_X_CALCK_BODY_HASH")
             session.verify_request(
                 token,
                 ts,
@@ -42,6 +43,7 @@ class CalckAuthentication:
                 sorted_q,
                 request.body,
                 prev_sig_hash_override=prev_hash_override,
+                expected_body_hash=body_hash_header,
             )
             return (session, token)
         except CalckError as exc:

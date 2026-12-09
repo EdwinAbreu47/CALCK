@@ -1,6 +1,11 @@
 package io.calck.auth;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 public class CalckSession {
@@ -11,19 +16,45 @@ public class CalckSession {
     private byte[] kReq;
     private final byte[] kEpoch;
     private final long windowSize;
+    private final Long maxClockSkew;
     private long highestSeq = 0;
     private final Set<Long> seenSeqs = new HashSet<>();
+    private final Map<Long, String> recentSigs = new HashMap<>();
+    private final Map<Long, String> pendingPrevHashes = new HashMap<>();
     private String lastSig = null;
 
     public CalckSession(String sessionId, byte[] kReq, byte[] kEpoch) {
-        this(sessionId, kReq, kEpoch, 5);
+        this(sessionId, kReq, kEpoch, 5, null);
     }
 
     public CalckSession(String sessionId, byte[] kReq, byte[] kEpoch, long windowSize) {
+        this(sessionId, kReq, kEpoch, windowSize, null);
+    }
+
+    public CalckSession(String sessionId, byte[] kReq, byte[] kEpoch, long windowSize, Long maxClockSkew) {
         this.sessionId = sessionId;
         this.kReq = kReq;
         this.kEpoch = kEpoch;
         this.windowSize = windowSize;
+        this.maxClockSkew = maxClockSkew;
+    }
+
+    private static boolean isValidSha256Hex(String s) {
+        if (s.length() != 64) return false;
+        for (int i = 0; i < 64; i++) {
+            char c = s.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+        }
+        return true;
+    }
+
+    private void pruneWindow() {
+        if (highestSeq >= windowSize) {
+            long minKeep = highestSeq - windowSize + 1;
+            seenSeqs.removeIf(s -> s < minKeep);
+            recentSigs.keySet().removeIf(s -> s < minKeep);
+            pendingPrevHashes.keySet().removeIf(s -> s < minKeep);
+        }
     }
 
     public long rotateEpoch() {
@@ -31,6 +62,8 @@ public class CalckSession {
         kReq = CalckCrypto.deriveEpochKey(kEpoch, sessionId, epoch);
         highestSeq = 0;
         seenSeqs.clear();
+        recentSigs.clear();
+        pendingPrevHashes.clear();
         lastSig = null;
         return epoch;
     }
@@ -44,20 +77,44 @@ public class CalckSession {
         String sig = CalckCrypto.signHmacB64Url(kReq, payload);
         highestSeq = seq;
         seenSeqs.add(seq);
+        recentSigs.put(seq, sig);
         lastSig = sig;
+        pruneWindow();
         return new SignedRequest(new CalckToken(sessionId, epoch, seq, sig), payload);
     }
 
     public void verifyRequest(CalckToken token, long timestampUtcUnix, String method, String path, String sortedQueryString, byte[] body) {
-        verifyRequest(token, timestampUtcUnix, method, path, sortedQueryString, body, null);
+        verifyRequest(token, timestampUtcUnix, method, path, sortedQueryString, body, null, null, null);
     }
 
     public void verifyRequest(CalckToken token, long timestampUtcUnix, String method, String path, String sortedQueryString, byte[] body, String prevSigHashOverride) {
+        verifyRequest(token, timestampUtcUnix, method, path, sortedQueryString, body, prevSigHashOverride, null, null);
+    }
+
+    public void verifyRequest(
+            CalckToken token,
+            long timestampUtcUnix,
+            String method,
+            String path,
+            String sortedQueryString,
+            byte[] body,
+            String prevSigHashOverride,
+            Long nowUtcUnix,
+            String expectedBodyHash) {
         if (!token.sessionId().equals(sessionId)) {
             throw new CalckException("INVALID_TOKEN_FORMAT", "session_id mismatch");
         }
+        if (token.seq() < 1) {
+            throw new CalckException("INVALID_TOKEN_FORMAT", "seq must be >= 1");
+        }
         if (token.epoch() != epoch) {
             throw new CalckException("EPOCH_MISMATCH", "expected " + epoch + ", got " + token.epoch());
+        }
+        if (maxClockSkew != null) {
+            long now = nowUtcUnix != null ? nowUtcUnix : Instant.now().getEpochSecond();
+            if (Math.abs(now - timestampUtcUnix) > maxClockSkew) {
+                throw new CalckException("TIMESTAMP_EXPIRED");
+            }
         }
         if (seenSeqs.contains(token.seq())) {
             throw new CalckException("REPLAY_DETECTED", "seq " + token.seq() + " already seen");
@@ -66,18 +123,57 @@ public class CalckSession {
             throw new CalckException("OUT_OF_WINDOW", "seq " + token.seq() + " outside sliding window");
         }
         String bodyHash = CalckCrypto.sha256Hex(body);
-        String prevHash = prevSigHashOverride != null
-                ? prevSigHashOverride
-                : CalckCanonical.computePrevSigHash(sessionId, token.seq(), lastSig);
+        if (expectedBodyHash != null && !expectedBodyHash.equalsIgnoreCase(bodyHash)) {
+            throw new CalckException("BODY_HASH_MISMATCH");
+        }
+
+        Long pendingSeq = null;
+        String pendingHash = null;
+        String prevHash;
+        if (token.seq() == 1) {
+            prevHash = CalckCanonical.computePrevSigHash(sessionId, 1, null);
+        } else if (recentSigs.containsKey(token.seq() - 1)) {
+            prevHash = CalckCrypto.sha256Hex(recentSigs.get(token.seq() - 1).getBytes(StandardCharsets.UTF_8));
+        } else if (prevSigHashOverride != null) {
+            String normalized = prevSigHashOverride.toLowerCase(Locale.ROOT);
+            if (!isValidSha256Hex(normalized)) {
+                throw new CalckException("INVALID_SIGNATURE");
+            }
+            long minWindow = highestSeq > windowSize ? highestSeq - windowSize + 1 : 1;
+            if (token.seq() - 1 < minWindow || seenSeqs.contains(token.seq() - 1)) {
+                throw new CalckException("INVALID_SIGNATURE");
+            }
+            pendingSeq = token.seq() - 1;
+            pendingHash = normalized;
+            prevHash = normalized;
+        } else {
+            prevHash = CalckCanonical.computePrevSigHash(sessionId, token.seq(), lastSig);
+        }
+
         String payload = CalckCanonical.buildCanonicalPayload(
                 sessionId, token.epoch(), token.seq(), timestampUtcUnix, method, path, sortedQueryString, bodyHash, prevHash);
         if (!CalckCrypto.verifyHmacB64Url(kReq, payload, token.sig())) {
             throw new CalckException("INVALID_SIGNATURE");
         }
+
+        String expectedPending = pendingPrevHashes.get(token.seq());
+        if (expectedPending != null) {
+            String actualHash = CalckCrypto.sha256Hex(token.sig().getBytes(StandardCharsets.UTF_8));
+            if (!actualHash.equals(expectedPending)) {
+                throw new CalckException("INVALID_SIGNATURE");
+            }
+            pendingPrevHashes.remove(token.seq());
+        }
+        if (pendingSeq != null) {
+            pendingPrevHashes.put(pendingSeq, pendingHash);
+        }
+
         seenSeqs.add(token.seq());
+        recentSigs.put(token.seq(), token.sig());
         if (token.seq() > highestSeq) {
             highestSeq = token.seq();
             lastSig = token.sig();
         }
+        pruneWindow();
     }
 }

@@ -69,3 +69,27 @@ export function verifyHmacB64Url(
   }
   return diff === 0;
 }
+
+/**
+ * Imports raw `kReq` bytes as a non-extractable WebCrypto HMAC-SHA256 key (`extractable = false`).
+ * Once imported, JavaScript / XSS cannot read the raw key material back out of the CryptoKey.
+ */
+export async function importNonExtractableHmacKey(rawKReq: Uint8Array): Promise<CryptoKey> {
+  const copy = new Uint8Array(rawKReq);
+  return globalThis.crypto.subtle.importKey(
+    "raw",
+    copy,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+}
+
+export async function signHmacB64UrlWithCryptoKey(
+  key: CryptoKey,
+  canonicalPayload: string
+): Promise<string> {
+  const data = new Uint8Array(utf8ToBytes(canonicalPayload));
+  const sigBuf = await globalThis.crypto.subtle.sign("HMAC", key, data);
+  return toBase64UrlNoPad(new Uint8Array(sigBuf));
+}
