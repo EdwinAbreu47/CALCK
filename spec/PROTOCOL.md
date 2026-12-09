@@ -29,7 +29,7 @@ All implementations (Rust, Python, .NET, TypeScript, Java) MUST use these exact 
 3. Client and Server exchange 32-byte raw **X25519** public keys.
 4. Both compute the 32-byte shared secret:
    `shared_secret = X25519(local_private_key, remote_public_key)`
-5. Server provides a 32-byte `challenge_nonce` and `session_id` (UTF-8 string).
+5. Server provides a 32-byte `challenge_nonce`, `session_id` (UTF-8 string), and optionally `server_time_unix` (UTC Unix seconds) so clients with skewed local clocks can compute `clock_offset = server_time_unix - local_unix` for subsequent request timestamps.
 6. Both derive the initial keys using **HKDF-SHA256** with `ikm = shared_secret` and `salt = challenge_nonce`:
    - `K_req   = HKDF-SHA256(ikm=shared_secret, salt=challenge_nonce, info=b"calck-v1-req",   len=32)`
    - `K_epoch = HKDF-SHA256(ikm=shared_secret, salt=challenge_nonce, info=b"calck-v1-epoch", len=32)`
