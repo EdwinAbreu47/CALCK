@@ -1,10 +1,15 @@
 {
   "name": "@calck/core",
   "version": "0.1.0",
-  "description": "TypeScript/Browser/Ionic/Angular implementation of CAP Auth Lock (CALCK) v1",
+  "license": "MIT",
+  "description": "TypeScript/Browser/Node implementation of CAP Auth Lock (CALCK) v1",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
