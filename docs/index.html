@@ -158,6 +158,14 @@
       border-radius: 8px; padding: 7px 14px; cursor: pointer; font-size: 12.5px; font-weight: 500;
     }
     .tab-btn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted); }
+    td code { font-family: var(--mono); font-size: 12px; color: var(--c-epoch); }
+    .feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 10px; }
+    .feature-box { background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+    .feature-box h3 { margin: 0 0 6px; font-size: 13px; color: var(--c-sig); }
+    .feature-box p { margin: 0; font-size: 12.5px; color: var(--muted); }
   </style>
 </head>
 <body>
@@ -300,11 +308,70 @@
       </div>
       <pre id="sdkCode"></pre>
     </div>
+
+    <!-- WHAT'S NEW IN v0.2.0 -->
+    <div class="card" style="margin-top: 22px;">
+      <div class="card-header">
+        <h2>What's New in CALCK v0.2.0</h2>
+        <span class="pill">Hardened Spec + 5 SDKs</span>
+      </div>
+      <div class="feature-grid">
+        <div class="feature-box">
+          <h3>Out-of-Order Ring Buffer</h3>
+          <p>Tracks <code>recent_sigs</code> and <code>pending_prev_hashes</code> across <code>window_size = 5</code> so concurrent HTTP requests arriving out of order are verified cryptographically without trusting arbitrary <code>X-Calck-Prev-Hash</code> headers.</p>
+        </div>
+        <div class="feature-box">
+          <h3>Bounded O(window_size) Memory</h3>
+          <p>Automatically prunes <code>seen_seqs</code>, <code>recent_sigs</code>, and <code>pending_prev_hashes</code> as <code>highest_seq</code> advances, keeping per-session state constant over long-lived sessions.</p>
+        </div>
+        <div class="feature-box">
+          <h3>Clock Skew &amp; Body Hash Checks</h3>
+          <p>Enforces configurable <code>max_clock_skew</code> (<code>TIMESTAMP_EXPIRED</code>) and <code>X-Calck-Body-Hash</code> header verification (<code>BODY_HASH_MISMATCH</code>) across Rust, Python, TypeScript, .NET, and Java.</p>
+        </div>
+        <div class="feature-box">
+          <h3>Non-Extractable WebCrypto (Browser)</h3>
+          <p>TypeScript SDK v0.2.0 adds <code>importNonExtractableHmacKey()</code> and <code>signRequestWithCryptoKey()</code> using <code>CryptoKey</code> (<code>extractable: false</code>) to protect <code>K_req</code> against XSS extraction.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- BENCHMARK & SECURITY COMPARISON -->
+    <div class="card" style="margin-top: 22px;">
+      <div class="card-header">
+        <h2>Benchmark: CALCK v1 vs JWT (HS256)</h2>
+        <span class="pill">calck-benchmarks · 100,000 iters (release)</span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Metric</th><th>CALCK v1</th><th>JWT (HS256)</th><th>Notes</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Token Size</strong></td><td><strong>77 bytes</strong></td><td>169 bytes</td><td>CALCK is <strong>54.4% smaller</strong> on the wire</td></tr>
+          <tr><td><strong>Sign Throughput</strong></td><td><strong>619,977 ops/sec</strong> (<code>1,613 ns/op</code>)</td><td>860,148 ops/sec (<code>1,163 ns/op</code>)</td><td>Includes body SHA-256 + <code>prev_sig</code> + 10-line canonical payload</td></tr>
+          <tr><td><strong>Verify Throughput</strong></td><td><strong>539,422 ops/sec</strong> (<code>1,854 ns/op</code>)</td><td>1,667,973 ops/sec (<code>600 ns/op</code>)</td><td>Includes sliding window replay check + full HTTP context binding</td></tr>
+        </tbody>
+      </table>
+
+      <h3 style="margin: 18px 0 6px; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted);">Security Feature Comparison</h3>
+      <table>
+        <thead>
+          <tr><th>Feature</th><th>CALCK v1 (0.2.0)</th><th>JWT (HS256)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Replay Protection</strong></td><td>Built-in (<code>seq</code> + sliding window <code>window_size=5</code>)</td><td>None (requires external JTI store)</td></tr>
+          <tr><td><strong>HTTP Method &amp; Path Binding</strong></td><td>Yes (<code>canonical_payload</code>)</td><td>No</td></tr>
+          <tr><td><strong>Request Body Integrity</strong></td><td>Yes (<code>body_sha256_hex</code> + <code>X-Calck-Body-Hash</code>)</td><td>No</td></tr>
+          <tr><td><strong>Out-of-Order Continuity</strong></td><td>Yes (bounded <code>recent_sigs</code> ring buffer)</td><td>N/A</td></tr>
+          <tr><td><strong>Epoch Key Rotation</strong></td><td>Yes (<code>HKDF-SHA256</code>)</td><td>No</td></tr>
+          <tr><td><strong>Server State</strong></td><td>Stateful (<code>highest_seq</code>, pruned <code>seen_seqs</code>, <code>K_req</code>)</td><td>Stateless</td></tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 
   <script>
     const SDK_SNIPPETS = {
-      rust: `// Cargo.toml: calck-core = "0.1"
+      rust: `// Cargo.toml: calck-core = "0.2"
 use calck_core::{CalckSession, derive_initial_keys, x25519_shared_secret};
 
 let shared = x25519_shared_secret(&client_priv, &server_pub);
@@ -312,29 +379,30 @@ let (k_req, k_epoch) = derive_initial_keys(&shared, &challenge_nonce);
 let mut session = CalckSession::new("sess_001", k_req, k_epoch);
 let (token, _payload) = session.sign_request(1700000001, "POST", "/api/v1/session", "", b"{}");
 println!("Authorization: {}", token.to_compact_string());`,
-      python: `# pip install calck-auth
+      python: `# pip install calck-auth>=0.2.0
 from calck_auth import CalckSession, derive_initial_keys
 
 k_req, k_epoch = derive_initial_keys(shared_secret, challenge_nonce)
-session = CalckSession("sess_001", k_req, k_epoch)
+session = CalckSession("sess_001", k_req, k_epoch, max_clock_skew=60)
 token, _ = session.sign_request(1700000001, "POST", "/api/v1/session", "", b"{}")`,
       dotnet: `// dotnet add package Calck.Auth
 using Calck.Auth;
 
 var (kReq, kEpoch) = CalckCrypto.DeriveInitialKeys(sharedSecret, challengeNonce);
-var session = new CalckSession("sess_001", kReq, kEpoch);
+var session = new CalckSession("sess_001", kReq, kEpoch, maxClockSkew: 60);
 var (token, _) = session.SignRequest(1700000001, "POST", "/api/v1/session", "", Array.Empty<byte>());`,
-      ts: `// npm install @calck/core @noble/curves @noble/hashes
-import { CalckSession, deriveInitialKeys } from '@calck/core';
+      ts: `// npm install calck-core@^0.2.0
+import { CalckSession, deriveInitialKeys, importNonExtractableHmacKey } from 'calck-core';
 
 const { kReq, kEpoch } = deriveInitialKeys(sharedSecret, challengeNonce);
-const session = new CalckSession('sess_001', kReq, kEpoch);
-const { token } = session.signRequest(1700000001, 'POST', '/api/v1/session', '', new Uint8Array());`,
-      java: `// Maven: io.calck:calck-auth:0.1.0
+const key = await importNonExtractableHmacKey(kReq);
+const session = new CalckSession('sess_001', kReq, kEpoch, 5, 60);
+const { token } = await session.signRequestWithCryptoKey(key, 1700000001, 'POST', '/api/v1/session', '', new Uint8Array());`,
+      java: `// Maven: io.calck:calck-auth:0.2.0
 import io.calck.auth.*;
 
 var keys = CalckCrypto.deriveInitialKeys(sharedSecret, challengeNonce);
-var session = new CalckSession("sess_001", keys.kReq(), keys.kEpoch());
+var session = new CalckSession("sess_001", keys.kReq(), keys.kEpoch(), 5, 60L);
 var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new byte[0]);`
     };
 
