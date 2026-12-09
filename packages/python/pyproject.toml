@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "calck-auth"
-version = "0.1.0"
+version = "0.2.0"
 description = "Python implementation of CAP Auth Lock (CALCK) v1 with Django/DRF integration"
 readme = "README.md"
 license = { text = "MIT" }

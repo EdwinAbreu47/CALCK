@@ -105,4 +105,50 @@ fn main() {
         ITERS as f64 / jwt_verify_elapsed.as_secs_f64(),
         jwt_verify_elapsed.as_nanos() as f64 / ITERS as f64
     );
+
+    // 5. Out-of-order verification within sliding window (window_size = 5)
+    let mut c_ooo = CalckSession::new("sess_ooo_bench", key, k_epoch);
+    let mut s_ooo = CalckSession::new("sess_ooo_bench", key, k_epoch);
+    let mut ooo_tokens = Vec::with_capacity(ITERS as usize);
+    for i in 0..ITERS {
+        let (tok, payload) = c_ooo.sign_request(1700000001 + i, "POST", "/api/v1/transfer", "", body);
+        let prev_hash = payload.lines().nth(9).unwrap().to_string();
+        ooo_tokens.push((tok, prev_hash));
+    }
+    let t_ooo = Instant::now();
+    for chunk in ooo_tokens.chunks(2) {
+        if chunk.len() == 2 {
+            s_ooo
+                .verify_request(&chunk[1].0, 1700000001 + (chunk[1].0.seq - 1), "POST", "/api/v1/transfer", "", body, Some(&chunk[1].1))
+                .unwrap();
+            s_ooo
+                .verify_request(&chunk[0].0, 1700000001 + (chunk[0].0.seq - 1), "POST", "/api/v1/transfer", "", body, Some(&chunk[0].1))
+                .unwrap();
+        } else {
+            s_ooo
+                .verify_request(&chunk[0].0, 1700000001 + (chunk[0].0.seq - 1), "POST", "/api/v1/transfer", "", body, Some(&chunk[0].1))
+                .unwrap();
+        }
+    }
+    let ooo_elapsed = t_ooo.elapsed();
+    println!(
+        "CALCK OOO   | {:?} ({:.0} ops/sec, {:.0} ns/op)",
+        ooo_elapsed,
+        ITERS as f64 / ooo_elapsed.as_secs_f64(),
+        ooo_elapsed.as_nanos() as f64 / ITERS as f64
+    );
+
+    // 6. Active session memory footprint estimate (10k, 50k, 100k sessions)
+    for count in [10_000usize, 50_000, 100_000] {
+        let sessions: Vec<CalckSession> = (0..count)
+            .map(|i| CalckSession::new(format!("sess_{}", i), key, k_epoch))
+            .collect();
+        let approx_bytes = sessions.len() * std::mem::size_of::<CalckSession>();
+        println!(
+            "Sessions {:>6} | struct size: {} B/session | base total: {:.2} MB",
+            count,
+            std::mem::size_of::<CalckSession>(),
+            approx_bytes as f64 / (1024.0 * 1024.0)
+        );
+    }
 }
