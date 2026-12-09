@@ -1,5 +1,5 @@
 {
-  "name": "@calck/core",
+  "name": "calck-core",
   "version": "0.1.0",
   "license": "MIT",
   "description": "TypeScript/Browser/Node implementation of CAP Auth Lock (CALCK) v1",
