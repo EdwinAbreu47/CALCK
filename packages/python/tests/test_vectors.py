@@ -129,3 +129,33 @@ def test_out_of_order_ring_buffer_and_hardening():
         server.verify_request(ti, 1700000010 + i, "GET", "/p", "", b"", now_utc_unix=1700000010 + i)
     assert len(server.seen_seqs) <= server.window_size
     assert len(server.recent_sigs) <= server.window_size
+
+
+def test_epoch_grace_window_and_auto_promotion():
+    k_req = b"\x33" * 32
+    k_epoch = b"\x44" * 32
+    client = CalckSession("sess_ep_sync", k_req, k_epoch, window_size=5, epoch_grace_window=2)
+    server = CalckSession("sess_ep_sync", k_req, k_epoch, window_size=5, epoch_grace_window=2)
+
+    t1, _ = client.sign_request(1700000000, "GET", "/1", "", b"")
+    server.verify_request(t1, 1700000000, "GET", "/1", "", b"")
+
+    # Client signs in-flight epoch 1 request t2, then rotates to epoch 2 and sends t_ep2_1 first
+    t2, _ = client.sign_request(1700000001, "GET", "/2", "", b"")
+    t3, _ = client.sign_request(1700000002, "GET", "/3", "", b"")
+    t4, _ = client.sign_request(1700000003, "GET", "/4", "", b"")
+    client.rotate_epoch()
+    t_ep2_1, _ = client.sign_request(1700000004, "GET", "/ep2", "", b"")
+
+    # Server auto-promotes to epoch 2 on t_ep2_1
+    server.verify_request(t_ep2_1, 1700000004, "GET", "/ep2", "", b"")
+    assert server.epoch == 2
+
+    # In-flight epoch 1 requests t2 and t3 succeed within grace_window=2
+    server.verify_request(t2, 1700000001, "GET", "/2", "", b"")
+    server.verify_request(t3, 1700000002, "GET", "/3", "", b"")
+
+    # t4 exceeds grace_window=2 -> EPOCH_MISMATCH
+    with pytest.raises(CalckError) as exc_ep:
+        server.verify_request(t4, 1700000003, "GET", "/4", "", b"")
+    assert exc_ep.value.code == "EPOCH_MISMATCH"

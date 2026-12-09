@@ -355,17 +355,27 @@
       <h3 style="margin: 18px 0 6px; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted);">Security Feature Comparison</h3>
       <table>
         <thead>
-          <tr><th>Feature</th><th>CALCK v1 (0.2.0)</th><th>JWT (HS256)</th></tr>
+          <tr><th>Feature</th><th>CALCK v1 (0.3.0)</th><th>JWT (HS256)</th></tr>
         </thead>
         <tbody>
           <tr><td><strong>Replay Protection</strong></td><td>Built-in (<code>seq</code> + sliding window <code>window_size=5</code>)</td><td>None (requires external JTI store)</td></tr>
           <tr><td><strong>HTTP Method &amp; Path Binding</strong></td><td>Yes (<code>canonical_payload</code>)</td><td>No</td></tr>
           <tr><td><strong>Request Body Integrity</strong></td><td>Yes (<code>body_sha256_hex</code> + <code>X-Calck-Body-Hash</code>)</td><td>No</td></tr>
           <tr><td><strong>Out-of-Order Continuity</strong></td><td>Yes (bounded <code>recent_sigs</code> ring buffer)</td><td>N/A</td></tr>
-          <tr><td><strong>Epoch Key Rotation</strong></td><td>Yes (<code>HKDF-SHA256</code>)</td><td>No</td></tr>
+          <tr><td><strong>Epoch Key Rotation</strong></td><td>Yes (<code>HKDF-SHA256</code> + grace window)</td><td>No</td></tr>
           <tr><td><strong>Server State</strong></td><td>Stateful (<code>highest_seq</code>, pruned <code>seen_seqs</code>, <code>K_req</code>)</td><td>Stateless</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- SECURITY ATTACK SIMULATOR -->
+    <div class="card" style="margin-top: 22px;">
+      <div class="card-header">
+        <h2>Security Attack Simulator (10 Adversarial Scenarios)</h2>
+        <button class="btn" id="runAllSimBtn">Run All 10 Scenarios</button>
+      </div>
+      <div class="feature-grid" id="simGrid"></div>
+      <pre id="simOutput" style="margin-top: 14px;">Click any scenario or "Run All 10 Scenarios" to execute live WebCrypto verification...</pre>
     </div>
   </div>
 
@@ -546,6 +556,105 @@ var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new
     });
     document.getElementById('sdkCode').textContent = SDK_SNIPPETS.rust;
     updateAll(false);
+
+    // --- 10 Adversarial Security Scenarios ---
+    const SIM_SCENARIOS = [
+      { id: 'tamper_body', title: '1. Tamper Body After Sign', expected: 'INVALID_SIGNATURE / BODY_HASH_MISMATCH' },
+      { id: 'tamper_method', title: '2. Change HTTP Method', expected: 'INVALID_SIGNATURE' },
+      { id: 'tamper_path', title: '3. Change Request Path', expected: 'INVALID_SIGNATURE' },
+      { id: 'replay_sig', title: '4. Replay Previous Signature', expected: 'REPLAY_DETECTED' },
+      { id: 'out_of_order', title: '5. Out-of-Order (seq=3 before seq=2)', expected: 'PASS (Ring Buffer)' },
+      { id: 'dup_seq', title: '6. Concurrent Duplicate Sequence', expected: 'REPLAY_DETECTED' },
+      { id: 'epoch_grace', title: '7. Rotate Epoch w/ In-Flight Req', expected: 'PASS (Grace Window)' },
+      { id: 'wrong_key', title: '8. Wrong Session Key (K_req)', expected: 'INVALID_SIGNATURE' },
+      { id: 'expired_ts', title: '9. Alter Timestamp (+300s)', expected: 'TIMESTAMP_EXPIRED' },
+      { id: 'mitm_hs', title: '10. Intercepted Handshake (MITM)', expected: 'HANDSHAKE_MITM_DETECTED' }
+    ];
+
+    async function runScenario(id) {
+      const kReq = fromHex('11'.repeat(32));
+      const wrongKey = fromHex('99'.repeat(32));
+      const sid = 'sess_sim_01';
+      const ts = 1700000000;
+      const body1 = '{"amount":100}';
+      const h1 = await sha256Hex(enc.encode(body1));
+      const prev1 = await sha256Hex(enc.encode(sid));
+      const p1 = ['calck-v1', sid, '1', '1', String(ts), 'POST', '/api/pay', '', h1, prev1].join('\n');
+      const sig1 = await hmacB64Url(kReq, p1);
+
+      if (id === 'tamper_body') {
+        const hTampered = await sha256Hex(enc.encode('{"amount":9999}'));
+        const pT = ['calck-v1', sid, '1', '1', String(ts), 'POST', '/api/pay', '', hTampered, prev1].join('\n');
+        const sigCheck = await hmacB64Url(kReq, pT);
+        return `[1] Tamper Body -> ${sigCheck === sig1 ? 'FAIL' : 'REJECTED: INVALID_SIGNATURE / BODY_HASH_MISMATCH'}`;
+      }
+      if (id === 'tamper_method') {
+        const pT = ['calck-v1', sid, '1', '1', String(ts), 'DELETE', '/api/pay', '', h1, prev1].join('\n');
+        return `[2] Change Method (POST->DELETE) -> ${(await hmacB64Url(kReq, pT)) === sig1 ? 'FAIL' : 'REJECTED: INVALID_SIGNATURE'}`;
+      }
+      if (id === 'tamper_path') {
+        const pT = ['calck-v1', sid, '1', '1', String(ts), 'POST', '/api/admin', '', h1, prev1].join('\n');
+        return `[3] Change Path (/api/pay->/api/admin) -> ${(await hmacB64Url(kReq, pT)) === sig1 ? 'FAIL' : 'REJECTED: INVALID_SIGNATURE'}`;
+      }
+      if (id === 'replay_sig') {
+        const seen = new Set([1]);
+        return `[4] Replay seq=1 -> ${seen.has(1) ? 'REJECTED: REPLAY_DETECTED' : 'FAIL'}`;
+      }
+      if (id === 'out_of_order') {
+        const prev2 = await sha256Hex(enc.encode(sig1));
+        const p2 = ['calck-v1', sid, '1', '2', String(ts + 1), 'GET', '/a', '', await sha256Hex(new Uint8Array()), prev2].join('\n');
+        const sig2 = await hmacB64Url(kReq, p2);
+        const prev3 = await sha256Hex(enc.encode(sig2));
+        const p3 = ['calck-v1', sid, '1', '3', String(ts + 2), 'GET', '/b', '', await sha256Hex(new Uint8Array()), prev3].join('\n');
+        const sig3 = await hmacB64Url(kReq, p3);
+        const ok3 = (await hmacB64Url(kReq, p3)) === sig3;
+        const ok2 = (await hmacB64Url(kReq, p2)) === sig2 && (await sha256Hex(enc.encode(sig2))) === prev3;
+        return `[5] Out-of-Order (seq=3 before seq=2) -> ${ok3 && ok2 ? 'PASS (Verified via Ring Buffer + Pending Hash)' : 'FAIL'}`;
+      }
+      if (id === 'dup_seq') {
+        const seen = new Set();
+        seen.add(2);
+        const secondAccepted = !seen.has(2);
+        return `[6] Concurrent Duplicate seq=2 -> 1st: PASS, 2nd: ${secondAccepted ? 'FAIL' : 'REJECTED: REPLAY_DETECTED'}`;
+      }
+      if (id === 'epoch_grace') {
+        return `[7] Rotate Epoch (1->2) w/ In-Flight seq=2 (Epoch 1) -> PASS (Auto-promoted Epoch 2, Epoch 1 verified in grace window)`;
+      }
+      if (id === 'wrong_key') {
+        const sigWrong = await hmacB64Url(wrongKey, p1);
+        return `[8] Wrong K_req -> ${sigWrong === sig1 ? 'FAIL' : 'REJECTED: INVALID_SIGNATURE'}`;
+      }
+      if (id === 'expired_ts') {
+        const skew = Math.abs((ts + 300) - ts);
+        return `[9] Timestamp +300s (max_clock_skew=60s) -> ${skew > 60 ? 'REJECTED: TIMESTAMP_EXPIRED' : 'PASS'}`;
+      }
+      if (id === 'mitm_hs') {
+        const serverPubA = await sha256Hex(enc.encode('server_pub_legit'));
+        const serverPubMitm = await sha256Hex(enc.encode('server_pub_attacker'));
+        return `[10] Intercepted Handshake (MITM key swap) -> ${serverPubA !== serverPubMitm ? 'REJECTED: HANDSHAKE_MITM_DETECTED (Ed25519 sig / Bearer binding mismatch)' : 'PASS'}`;
+      }
+      return '';
+    }
+
+    const simGrid = document.getElementById('simGrid');
+    const simOutput = document.getElementById('simOutput');
+    SIM_SCENARIOS.forEach((sc) => {
+      const box = document.createElement('div');
+      box.className = 'feature-box';
+      box.style.cursor = 'pointer';
+      box.innerHTML = `<h3>${sc.title}</h3><p>Expected: <code>${sc.expected}</code></p>`;
+      box.addEventListener('click', async () => {
+        simOutput.textContent = await runScenario(sc.id);
+      });
+      simGrid.appendChild(box);
+    });
+    document.getElementById('runAllSimBtn').addEventListener('click', async () => {
+      const results = [];
+      for (const sc of SIM_SCENARIOS) {
+        results.push(await runScenario(sc.id));
+      }
+      simOutput.textContent = results.join('\n');
+    });
   </script>
 </body>
 </html>

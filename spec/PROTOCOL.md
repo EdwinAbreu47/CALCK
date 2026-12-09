@@ -25,11 +25,12 @@ All implementations (Rust, Python, .NET, TypeScript, Java) MUST use these exact 
 
 ## 3. Handshake & Key Derivation
 1. **Authenticated Caller Requirement:** The handshake endpoint MUST authenticate the caller (e.g. via a verified Bearer/session token, OIDC assertion, or mutual TLS) before binding a `session_id` to a user/principal. Unauthenticated user identifiers (such as raw `user_id` in the request body) MUST NOT be trusted.
-2. Client and Server exchange 32-byte raw **X25519** public keys.
-3. Both compute the 32-byte shared secret:
+2. **Optional Channel-Independent Server Authentication (Ed25519):** To protect against TLS-terminating MITM proxies, the server MAY include `server_sig_b64` — an Ed25519 signature over `b"calck-v1-hs|" || session_id || client_public_key || server_public_key || challenge_nonce` — verified by the client against a pinned server Ed25519 public key.
+3. Client and Server exchange 32-byte raw **X25519** public keys.
+4. Both compute the 32-byte shared secret:
    `shared_secret = X25519(local_private_key, remote_public_key)`
-4. Server provides a 32-byte `challenge_nonce` and `session_id` (UTF-8 string).
-5. Both derive the initial keys using **HKDF-SHA256** with `ikm = shared_secret` and `salt = challenge_nonce`:
+5. Server provides a 32-byte `challenge_nonce` and `session_id` (UTF-8 string).
+6. Both derive the initial keys using **HKDF-SHA256** with `ikm = shared_secret` and `salt = challenge_nonce`:
    - `K_req   = HKDF-SHA256(ikm=shared_secret, salt=challenge_nonce, info=b"calck-v1-req",   len=32)`
    - `K_epoch = HKDF-SHA256(ikm=shared_secret, salt=challenge_nonce, info=b"calck-v1-epoch", len=32)`
 
@@ -82,7 +83,7 @@ Authorization: CALCK1.<session_id>.<epoch>.<seq>.<sig>
 
 ---
 
-## 6. Epoch Rotation
+## 6. Epoch Rotation & Synchronization
 When rotating from `epoch` to `epoch_number = epoch + 1`:
 ```text
 K_req_next = HKDF-SHA256(
@@ -94,5 +95,8 @@ K_req_next = HKDF-SHA256(
 ```
 Upon rotation:
 - `epoch` increments to `epoch_number`.
-- `seq` resets to `1` (or continues per session policy, with `seq == 1` anchored to `sha256_hex(session_id)`).
+- `seq` resets to `1` (`prev_sig_sha256_hex` anchored to `sha256_hex(session_id)`).
 - `K_req` is replaced by `K_req_next`.
+- **Graceful Transition & Auto-Promotion:**
+  - **Auto-Promotion:** If the server receives a valid request with `token.epoch == session.epoch + 1` and `token.seq == 1`, it derives `K_req_next`, verifies the HMAC against `K_req_next`, and if valid, snapshots `(prev_epoch = epoch, prev_k_req = k_req, prev_highest_seq = highest_seq, prev_seen_seqs = seen_seqs, prev_recent_sigs = recent_sigs)` into a bounded grace window before promoting to `epoch + 1`.
+  - **In-Flight Grace Window:** While within the grace window (up to `epoch_grace_window` requests, e.g. `5`, or configurable TTL), in-flight requests from `prev_epoch` are verified against `prev_k_req` and `prev_seen_seqs` without triggering `EPOCH_MISMATCH`. Once the grace window expires, `prev_k_req` is zeroed/cleared.

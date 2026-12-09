@@ -26,6 +26,7 @@ class CalckSession:
         k_epoch: bytes,
         window_size: int = 5,
         max_clock_skew: int | None = None,
+        epoch_grace_window: int = 5,
     ):
         self.session_id = session_id
         self.epoch = 1
@@ -33,13 +34,27 @@ class CalckSession:
         self.k_epoch = k_epoch
         self.window_size = window_size
         self.max_clock_skew = max_clock_skew
+        self.epoch_grace_window = epoch_grace_window
         self.highest_seq = 0
         self.seen_seqs: set[int] = set()
         self.last_sig: str | None = None
         self.recent_sigs: dict[int, str] = {}
         self.pending_prev_hashes: dict[int, str] = {}
+        self.prev_epoch: dict | None = None
 
     def rotate_epoch(self) -> int:
+        if self.epoch_grace_window > 0:
+            self.prev_epoch = {
+                "epoch": self.epoch,
+                "k_req": self.k_req,
+                "highest_seq": self.highest_seq,
+                "seen_seqs": set(self.seen_seqs),
+                "last_sig": self.last_sig,
+                "recent_sigs": dict(self.recent_sigs),
+                "grace_remaining": self.epoch_grace_window,
+            }
+        else:
+            self.prev_epoch = None
         self.epoch += 1
         self.k_req = derive_epoch_key(self.k_epoch, self.session_id, self.epoch)
         self.highest_seq = 0
@@ -97,20 +112,72 @@ class CalckSession:
             raise InvalidTokenFormatError("session_id mismatch")
         if token.seq < 1:
             raise InvalidTokenFormatError("seq must be >= 1")
-        if token.epoch != self.epoch:
-            raise EpochMismatchError(self.epoch, token.epoch)
         if self.max_clock_skew is not None:
             now = int(time.time()) if now_utc_unix is None else now_utc_unix
             if abs(now - timestamp_utc_unix) > self.max_clock_skew:
                 raise TimestampExpiredError()
-        if token.seq in self.seen_seqs:
-            raise ReplayDetectedError(token.seq)
-        if self.highest_seq >= self.window_size and token.seq <= self.highest_seq - self.window_size:
-            raise OutOfWindowError(token.seq)
 
         body_hash = sha256_hex(body)
         if expected_body_hash is not None and expected_body_hash.lower() != body_hash:
             raise BodyHashMismatchError()
+
+        # Auto-promote to epoch + 1 on valid seq == 1
+        if token.epoch == self.epoch + 1 and token.seq == 1:
+            next_k_req = derive_epoch_key(self.k_epoch, self.session_id, token.epoch)
+            prev_hash = compute_prev_sig_hash(self.session_id, 1, None)
+            payload = build_canonical_payload(
+                self.session_id, token.epoch, 1, timestamp_utc_unix,
+                method, path, sorted_query_string, body_hash, prev_hash
+            )
+            if verify_hmac_b64url(next_k_req, payload, token.sig):
+                self.rotate_epoch()
+                self.seen_seqs.add(1)
+                self.recent_sigs[1] = token.sig
+                self.highest_seq = 1
+                self.last_sig = token.sig
+                return
+            raise EpochMismatchError(self.epoch, token.epoch)
+
+        # In-flight previous epoch within grace window
+        if token.epoch != self.epoch:
+            prev = self.prev_epoch
+            if prev is not None and token.epoch == prev["epoch"] and prev["grace_remaining"] > 0:
+                if token.seq in prev["seen_seqs"]:
+                    raise ReplayDetectedError(token.seq)
+                if prev["highest_seq"] >= self.window_size and token.seq <= prev["highest_seq"] - self.window_size:
+                    raise OutOfWindowError(token.seq)
+                if token.seq == 1:
+                    prev_hash = compute_prev_sig_hash(self.session_id, 1, None)
+                elif (token.seq - 1) in prev["recent_sigs"]:
+                    prev_hash = sha256_hex(prev["recent_sigs"][token.seq - 1].encode("utf-8"))
+                elif prev_sig_hash_override is not None:
+                    norm = prev_sig_hash_override.lower()
+                    if not _is_valid_sha256_hex(norm):
+                        raise InvalidSignatureError()
+                    prev_hash = norm
+                else:
+                    prev_hash = compute_prev_sig_hash(self.session_id, token.seq, prev["last_sig"])
+                payload = build_canonical_payload(
+                    self.session_id, token.epoch, token.seq, timestamp_utc_unix,
+                    method, path, sorted_query_string, body_hash, prev_hash
+                )
+                if not verify_hmac_b64url(prev["k_req"], payload, token.sig):
+                    raise InvalidSignatureError()
+                prev["seen_seqs"].add(token.seq)
+                prev["recent_sigs"][token.seq] = token.sig
+                if token.seq > prev["highest_seq"]:
+                    prev["highest_seq"] = token.seq
+                    prev["last_sig"] = token.sig
+                prev["grace_remaining"] -= 1
+                if prev["grace_remaining"] <= 0:
+                    self.prev_epoch = None
+                return
+            raise EpochMismatchError(self.epoch, token.epoch)
+
+        if token.seq in self.seen_seqs:
+            raise ReplayDetectedError(token.seq)
+        if self.highest_seq >= self.window_size and token.seq <= self.highest_seq - self.window_size:
+            raise OutOfWindowError(token.seq)
 
         recorded_pending: tuple[int, str] | None = None
         if token.seq == 1:

@@ -1,6 +1,6 @@
 {
   "name": "calck-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "description": "TypeScript/Browser/Node implementation of CAP Auth Lock (CALCK) v1",
   "type": "module",

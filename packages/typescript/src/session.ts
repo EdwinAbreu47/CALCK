@@ -13,6 +13,16 @@ function isValidSha256Hex(value: string): boolean {
   return value.length === 64 && /^[0-9a-f]{64}$/.test(value);
 }
 
+export interface PrevEpochState {
+  epoch: number;
+  kReq: Uint8Array;
+  highestSeq: number;
+  seenSeqs: Set<number>;
+  lastSig?: string;
+  recentSigs: Map<number, string>;
+  graceRemaining: number;
+}
+
 export class CalckSession {
   public epoch = 1;
   public highestSeq = 0;
@@ -20,16 +30,31 @@ export class CalckSession {
   public lastSig: string | undefined = undefined;
   public recentSigs = new Map<number, string>();
   public pendingPrevHashes = new Map<number, string>();
+  public prevEpoch: PrevEpochState | undefined = undefined;
 
   constructor(
     public readonly sessionId: string,
     public kReq: Uint8Array,
     public readonly kEpoch: Uint8Array,
     public readonly windowSize = 5,
-    public readonly maxClockSkew?: number
+    public readonly maxClockSkew?: number,
+    public readonly epochGraceWindow = 5
   ) {}
 
   rotateEpoch(): number {
+    if (this.epochGraceWindow > 0) {
+      this.prevEpoch = {
+        epoch: this.epoch,
+        kReq: this.kReq,
+        highestSeq: this.highestSeq,
+        seenSeqs: new Set(this.seenSeqs),
+        lastSig: this.lastSig,
+        recentSigs: new Map(this.recentSigs),
+        graceRemaining: this.epochGraceWindow,
+      };
+    } else {
+      this.prevEpoch = undefined;
+    }
     this.epoch += 1;
     this.kReq = deriveEpochKey(this.kEpoch, this.sessionId, this.epoch);
     this.highestSeq = 0;
@@ -133,25 +158,102 @@ export class CalckSession {
     if (token.seq < 1) {
       throw new CalckError("INVALID_TOKEN_FORMAT", "seq must be >= 1");
     }
-    if (token.epoch !== this.epoch) {
-      throw new CalckError("EPOCH_MISMATCH", `expected ${this.epoch}, got ${token.epoch}`);
-    }
     if (this.maxClockSkew !== undefined) {
       const now = nowUtcUnix ?? Math.floor(Date.now() / 1000);
       if (Math.abs(now - timestampUtcUnix) > this.maxClockSkew) {
         throw new CalckError("TIMESTAMP_EXPIRED");
       }
     }
+
+    const bodyHash = sha256Hex(body);
+    if (expectedBodyHash !== undefined && expectedBodyHash.toLowerCase() !== bodyHash) {
+      throw new CalckError("BODY_HASH_MISMATCH");
+    }
+
+    // Auto-promote to epoch + 1 on valid seq == 1
+    if (token.epoch === this.epoch + 1 && token.seq === 1) {
+      const nextKReq = deriveEpochKey(this.kEpoch, this.sessionId, token.epoch);
+      const prevHash = computePrevSigHash(this.sessionId, 1, undefined);
+      const payload = buildCanonicalPayload(
+        this.sessionId,
+        token.epoch,
+        1,
+        timestampUtcUnix,
+        method,
+        path,
+        sortedQueryString,
+        bodyHash,
+        prevHash
+      );
+      if (verifyHmacB64Url(nextKReq, payload, token.sig)) {
+        this.rotateEpoch();
+        this.seenSeqs.add(1);
+        this.recentSigs.set(1, token.sig);
+        this.highestSeq = 1;
+        this.lastSig = token.sig;
+        return;
+      }
+      throw new CalckError("EPOCH_MISMATCH", `expected ${this.epoch}, got ${token.epoch}`);
+    }
+
+    // Handle in-flight requests from previous epoch during grace window
+    if (token.epoch !== this.epoch) {
+      const prev = this.prevEpoch;
+      if (prev && token.epoch === prev.epoch && prev.graceRemaining > 0) {
+        if (prev.seenSeqs.has(token.seq)) {
+          throw new CalckError("REPLAY_DETECTED", `seq ${token.seq} already seen`);
+        }
+        if (prev.highestSeq >= this.windowSize && token.seq <= prev.highestSeq - this.windowSize) {
+          throw new CalckError("OUT_OF_WINDOW", `seq ${token.seq} outside sliding window`);
+        }
+        let prevHash: string;
+        if (token.seq === 1) {
+          prevHash = computePrevSigHash(this.sessionId, 1, undefined);
+        } else if (prev.recentSigs.has(token.seq - 1)) {
+          prevHash = sha256Hex(new TextEncoder().encode(prev.recentSigs.get(token.seq - 1)!));
+        } else if (prevSigHashOverride !== undefined) {
+          const norm = prevSigHashOverride.toLowerCase();
+          if (!isValidSha256Hex(norm)) {
+            throw new CalckError("INVALID_SIGNATURE");
+          }
+          prevHash = norm;
+        } else {
+          prevHash = computePrevSigHash(this.sessionId, token.seq, prev.lastSig);
+        }
+        const payload = buildCanonicalPayload(
+          this.sessionId,
+          token.epoch,
+          token.seq,
+          timestampUtcUnix,
+          method,
+          path,
+          sortedQueryString,
+          bodyHash,
+          prevHash
+        );
+        if (!verifyHmacB64Url(prev.kReq, payload, token.sig)) {
+          throw new CalckError("INVALID_SIGNATURE");
+        }
+        prev.seenSeqs.add(token.seq);
+        prev.recentSigs.set(token.seq, token.sig);
+        if (token.seq > prev.highestSeq) {
+          prev.highestSeq = token.seq;
+          prev.lastSig = token.sig;
+        }
+        prev.graceRemaining -= 1;
+        if (prev.graceRemaining <= 0) {
+          this.prevEpoch = undefined;
+        }
+        return;
+      }
+      throw new CalckError("EPOCH_MISMATCH", `expected ${this.epoch}, got ${token.epoch}`);
+    }
+
     if (this.seenSeqs.has(token.seq)) {
       throw new CalckError("REPLAY_DETECTED", `seq ${token.seq} already seen`);
     }
     if (this.highestSeq >= this.windowSize && token.seq <= this.highestSeq - this.windowSize) {
       throw new CalckError("OUT_OF_WINDOW", `seq ${token.seq} outside sliding window`);
-    }
-
-    const bodyHash = sha256Hex(body);
-    if (expectedBodyHash !== undefined && expectedBodyHash.toLowerCase() !== bodyHash) {
-      throw new CalckError("BODY_HASH_MISMATCH");
     }
 
     let recordedPending: [number, string] | undefined;

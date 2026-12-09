@@ -10,19 +10,33 @@ public class CalckSession
     public byte[] KEpoch { get; }
     public ulong WindowSize { get; }
     public ulong? MaxClockSkew { get; }
+    public ulong EpochGraceWindow { get; }
     public ulong HighestSeq { get; private set; }
     private readonly HashSet<ulong> _seenSeqs = new();
     private readonly Dictionary<ulong, string> _recentSigs = new();
     private readonly Dictionary<ulong, string> _pendingPrevHashes = new();
     private string? _lastSig;
 
-    public CalckSession(string sessionId, byte[] kReq, byte[] kEpoch, ulong windowSize = 5, ulong? maxClockSkew = null)
+    private sealed class PrevEpochState
+    {
+        public ulong Epoch;
+        public byte[] KReq = Array.Empty<byte>();
+        public ulong HighestSeq;
+        public HashSet<ulong> SeenSeqs = new();
+        public Dictionary<ulong, string> RecentSigs = new();
+        public string? LastSig;
+        public ulong GraceRemaining;
+    }
+    private PrevEpochState? _prevEpoch;
+
+    public CalckSession(string sessionId, byte[] kReq, byte[] kEpoch, ulong windowSize = 5, ulong? maxClockSkew = null, ulong epochGraceWindow = 5)
     {
         SessionId = sessionId;
         KReq = kReq;
         KEpoch = kEpoch;
         WindowSize = windowSize;
         MaxClockSkew = maxClockSkew;
+        EpochGraceWindow = epochGraceWindow;
     }
 
     private static bool IsValidSha256Hex(string s) =>
@@ -43,6 +57,23 @@ public class CalckSession
 
     public ulong RotateEpoch()
     {
+        if (EpochGraceWindow > 0)
+        {
+            _prevEpoch = new PrevEpochState
+            {
+                Epoch = Epoch,
+                KReq = KReq,
+                HighestSeq = HighestSeq,
+                SeenSeqs = new HashSet<ulong>(_seenSeqs),
+                RecentSigs = new Dictionary<ulong, string>(_recentSigs),
+                LastSig = _lastSig,
+                GraceRemaining = EpochGraceWindow,
+            };
+        }
+        else
+        {
+            _prevEpoch = null;
+        }
         Epoch += 1;
         KReq = CalckCrypto.DeriveEpochKey(KEpoch, SessionId, Epoch);
         HighestSeq = 0;
@@ -89,8 +120,6 @@ public class CalckSession
             throw new CalckException("INVALID_TOKEN_FORMAT", "session_id mismatch");
         if (token.Seq < 1)
             throw new CalckException("INVALID_TOKEN_FORMAT", "seq must be >= 1");
-        if (token.Epoch != Epoch)
-            throw new CalckException("EPOCH_MISMATCH", $"expected {Epoch}, got {token.Epoch}");
         if (MaxClockSkew is ulong skew)
         {
             var now = nowUtcUnix ?? (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -98,14 +127,75 @@ public class CalckSession
             if (diff > skew)
                 throw new CalckException("TIMESTAMP_EXPIRED");
         }
-        if (_seenSeqs.Contains(token.Seq))
-            throw new CalckException("REPLAY_DETECTED", $"seq {token.Seq} already seen");
-        if (HighestSeq >= WindowSize && token.Seq <= HighestSeq - WindowSize)
-            throw new CalckException("OUT_OF_WINDOW", $"seq {token.Seq} outside sliding window");
 
         var bodyHash = CalckCrypto.Sha256Hex(body);
         if (expectedBodyHash is not null && !string.Equals(expectedBodyHash, bodyHash, StringComparison.OrdinalIgnoreCase))
             throw new CalckException("BODY_HASH_MISMATCH");
+
+        if (token.Epoch == Epoch + 1 && token.Seq == 1)
+        {
+            var nextKReq = CalckCrypto.DeriveEpochKey(KEpoch, SessionId, token.Epoch);
+            var pHash = CalckCanonical.ComputePrevSigHash(SessionId, 1, null);
+            var pPayload = CalckCanonical.BuildCanonicalPayload(
+                SessionId, token.Epoch, 1, timestampUtcUnix, method, path, sortedQueryString, bodyHash, pHash);
+            if (CalckCrypto.VerifyHmacB64Url(nextKReq, pPayload, token.Sig))
+            {
+                RotateEpoch();
+                _seenSeqs.Add(1);
+                _recentSigs[1] = token.Sig;
+                HighestSeq = 1;
+                _lastSig = token.Sig;
+                return;
+            }
+            throw new CalckException("EPOCH_MISMATCH", $"expected {Epoch}, got {token.Epoch}");
+        }
+
+        if (token.Epoch != Epoch)
+        {
+            if (_prevEpoch is not null && token.Epoch == _prevEpoch.Epoch && _prevEpoch.GraceRemaining > 0)
+            {
+                if (_prevEpoch.SeenSeqs.Contains(token.Seq))
+                    throw new CalckException("REPLAY_DETECTED", $"seq {token.Seq} already seen");
+                if (_prevEpoch.HighestSeq >= WindowSize && token.Seq <= _prevEpoch.HighestSeq - WindowSize)
+                    throw new CalckException("OUT_OF_WINDOW", $"seq {token.Seq} outside sliding window");
+                string pHash;
+                if (token.Seq == 1)
+                    pHash = CalckCanonical.ComputePrevSigHash(SessionId, 1, null);
+                else if (_prevEpoch.RecentSigs.TryGetValue(token.Seq - 1, out var pSig))
+                    pHash = CalckCrypto.Sha256Hex(Encoding.UTF8.GetBytes(pSig));
+                else if (prevSigHashOverride is not null)
+                {
+                    var norm = prevSigHashOverride.ToLowerInvariant();
+                    if (!IsValidSha256Hex(norm))
+                        throw new CalckException("INVALID_SIGNATURE");
+                    pHash = norm;
+                }
+                else
+                    pHash = CalckCanonical.ComputePrevSigHash(SessionId, token.Seq, _prevEpoch.LastSig);
+
+                var pPayload = CalckCanonical.BuildCanonicalPayload(
+                    SessionId, token.Epoch, token.Seq, timestampUtcUnix, method, path, sortedQueryString, bodyHash, pHash);
+                if (!CalckCrypto.VerifyHmacB64Url(_prevEpoch.KReq, pPayload, token.Sig))
+                    throw new CalckException("INVALID_SIGNATURE");
+                _prevEpoch.SeenSeqs.Add(token.Seq);
+                _prevEpoch.RecentSigs[token.Seq] = token.Sig;
+                if (token.Seq > _prevEpoch.HighestSeq)
+                {
+                    _prevEpoch.HighestSeq = token.Seq;
+                    _prevEpoch.LastSig = token.Sig;
+                }
+                _prevEpoch.GraceRemaining -= 1;
+                if (_prevEpoch.GraceRemaining == 0)
+                    _prevEpoch = null;
+                return;
+            }
+            throw new CalckException("EPOCH_MISMATCH", $"expected {Epoch}, got {token.Epoch}");
+        }
+
+        if (_seenSeqs.Contains(token.Seq))
+            throw new CalckException("REPLAY_DETECTED", $"seq {token.Seq} already seen");
+        if (HighestSeq >= WindowSize && token.Seq <= HighestSeq - WindowSize)
+            throw new CalckException("OUT_OF_WINDOW", $"seq {token.Seq} outside sliding window");
 
         (ulong PrevSeq, string PendingHash)? recordedPending = null;
         string prevHash;

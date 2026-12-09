@@ -9,8 +9,20 @@ fn is_valid_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+#[derive(Debug, Clone)]
+pub struct PrevEpochState {
+    pub epoch: u64,
+    pub k_req: [u8; 32],
+    pub highest_seq: u64,
+    pub seen_seqs: HashSet<u64>,
+    pub last_sig: Option<String>,
+    pub recent_sigs: HashMap<u64, String>,
+    pub pending_prev_hashes: HashMap<u64, String>,
+    pub grace_remaining: u64,
+}
+
 /// Stateful CALCK v1 session supporting sliding window replay protection,
-/// bounded out-of-order signature ring buffer, and epoch rotation.
+/// bounded out-of-order signature ring buffer, and graceful epoch rotation.
 #[derive(Debug, Clone)]
 pub struct CalckSession {
     pub session_id: String,
@@ -24,6 +36,8 @@ pub struct CalckSession {
     pub recent_sigs: HashMap<u64, String>,
     pub pending_prev_hashes: HashMap<u64, String>,
     pub max_clock_skew: Option<u64>,
+    pub epoch_grace_window: u64,
+    pub prev_epoch: Option<PrevEpochState>,
 }
 
 impl CalckSession {
@@ -40,18 +54,33 @@ impl CalckSession {
             recent_sigs: HashMap::new(),
             pending_prev_hashes: HashMap::new(),
             max_clock_skew: None,
+            epoch_grace_window: 5,
+            prev_epoch: None,
         }
     }
 
-    /// Rotates to `epoch + 1`, deriving `K_req_next` and resetting the sequence window.
+    /// Rotates to `epoch + 1`, snapshotting the previous epoch into the grace window.
     pub fn rotate_epoch(&mut self) -> u64 {
+        if self.epoch_grace_window > 0 {
+            self.prev_epoch = Some(PrevEpochState {
+                epoch: self.epoch,
+                k_req: self.k_req,
+                highest_seq: self.highest_seq,
+                seen_seqs: std::mem::take(&mut self.seen_seqs),
+                last_sig: self.last_sig.take(),
+                recent_sigs: std::mem::take(&mut self.recent_sigs),
+                pending_prev_hashes: std::mem::take(&mut self.pending_prev_hashes),
+                grace_remaining: self.epoch_grace_window,
+            });
+        } else {
+            self.seen_seqs.clear();
+            self.last_sig = None;
+            self.recent_sigs.clear();
+            self.pending_prev_hashes.clear();
+        }
         self.epoch += 1;
         self.k_req = derive_epoch_key(&self.k_epoch, &self.session_id, self.epoch);
         self.highest_seq = 0;
-        self.seen_seqs.clear();
-        self.last_sig = None;
-        self.recent_sigs.clear();
-        self.pending_prev_hashes.clear();
         self.epoch
     }
 
@@ -148,29 +177,110 @@ impl CalckSession {
         if token.seq == 0 {
             return Err(CalckError::InvalidTokenFormat("seq must be >= 1".into()));
         }
-        if token.epoch != self.epoch {
-            return Err(CalckError::EpochMismatch {
-                expected: self.epoch,
-                got: token.epoch,
-            });
-        }
         if let (Some(skew), Some(now)) = (self.max_clock_skew, now_utc_unix) {
             if now.abs_diff(timestamp_utc_unix) > skew {
                 return Err(CalckError::TimestampExpired);
             }
         }
-        if self.seen_seqs.contains(&token.seq) {
-            return Err(CalckError::ReplayDetected(token.seq));
-        }
-        if self.highest_seq >= self.window_size && token.seq <= self.highest_seq - self.window_size {
-            return Err(CalckError::OutOfWindow(token.seq));
-        }
-
         let body_hash = sha256_hex(body);
         if let Some(hdr_body_hash) = expected_body_hash {
             if !hdr_body_hash.eq_ignore_ascii_case(&body_hash) {
                 return Err(CalckError::BodyHashMismatch);
             }
+        }
+
+        // Auto-promote to epoch + 1 if seq == 1 verifies with derived K_req_next.
+        if token.epoch == self.epoch + 1 && token.seq == 1 {
+            let next_k_req = derive_epoch_key(&self.k_epoch, &self.session_id, token.epoch);
+            let prev_hash = compute_prev_sig_hash(&self.session_id, 1, None);
+            let payload = build_canonical_payload(
+                &self.session_id,
+                token.epoch,
+                1,
+                timestamp_utc_unix,
+                method,
+                path,
+                sorted_query_string,
+                &body_hash,
+                &prev_hash,
+            );
+            if verify_hmac_b64url(&next_k_req, &payload, &token.sig) {
+                self.rotate_epoch();
+                self.seen_seqs.insert(1);
+                self.recent_sigs.insert(1, token.sig.clone());
+                self.highest_seq = 1;
+                self.last_sig = Some(token.sig.clone());
+                return Ok(());
+            }
+            return Err(CalckError::EpochMismatch {
+                expected: self.epoch,
+                got: token.epoch,
+            });
+        }
+
+        // Handle in-flight requests from the previous epoch during the grace window.
+        if token.epoch != self.epoch {
+            if let Some(prev) = self.prev_epoch.as_mut() {
+                if token.epoch == prev.epoch && prev.grace_remaining > 0 {
+                    if prev.seen_seqs.contains(&token.seq) {
+                        return Err(CalckError::ReplayDetected(token.seq));
+                    }
+                    if prev.highest_seq >= self.window_size
+                        && token.seq <= prev.highest_seq - self.window_size
+                    {
+                        return Err(CalckError::OutOfWindow(token.seq));
+                    }
+                    let prev_hash = if token.seq == 1 {
+                        compute_prev_sig_hash(&self.session_id, 1, None)
+                    } else if let Some(s) = prev.recent_sigs.get(&(token.seq - 1)) {
+                        sha256_hex(s.as_bytes())
+                    } else if let Some(ov) = prev_sig_hash_override {
+                        let norm = ov.to_ascii_lowercase();
+                        if !is_valid_sha256_hex(&norm) {
+                            return Err(CalckError::InvalidSignature);
+                        }
+                        norm
+                    } else {
+                        compute_prev_sig_hash(&self.session_id, token.seq, prev.last_sig.as_deref())
+                    };
+                    let payload = build_canonical_payload(
+                        &self.session_id,
+                        token.epoch,
+                        token.seq,
+                        timestamp_utc_unix,
+                        method,
+                        path,
+                        sorted_query_string,
+                        &body_hash,
+                        &prev_hash,
+                    );
+                    if !verify_hmac_b64url(&prev.k_req, &payload, &token.sig) {
+                        return Err(CalckError::InvalidSignature);
+                    }
+                    prev.seen_seqs.insert(token.seq);
+                    prev.recent_sigs.insert(token.seq, token.sig.clone());
+                    if token.seq > prev.highest_seq {
+                        prev.highest_seq = token.seq;
+                        prev.last_sig = Some(token.sig.clone());
+                    }
+                    prev.grace_remaining -= 1;
+                    if prev.grace_remaining == 0 {
+                        self.prev_epoch = None;
+                    }
+                    return Ok(());
+                }
+            }
+            return Err(CalckError::EpochMismatch {
+                expected: self.epoch,
+                got: token.epoch,
+            });
+        }
+
+        if self.seen_seqs.contains(&token.seq) {
+            return Err(CalckError::ReplayDetected(token.seq));
+        }
+        if self.highest_seq >= self.window_size && token.seq <= self.highest_seq - self.window_size {
+            return Err(CalckError::OutOfWindow(token.seq));
         }
 
         let mut recorded_pending: Option<(u64, String)> = None;

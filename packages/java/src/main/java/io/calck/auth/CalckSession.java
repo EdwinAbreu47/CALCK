@@ -17,26 +17,43 @@ public class CalckSession {
     private final byte[] kEpoch;
     private final long windowSize;
     private final Long maxClockSkew;
+    private final long epochGraceWindow;
     private long highestSeq = 0;
     private final Set<Long> seenSeqs = new HashSet<>();
     private final Map<Long, String> recentSigs = new HashMap<>();
     private final Map<Long, String> pendingPrevHashes = new HashMap<>();
     private String lastSig = null;
 
+    private static final class PrevEpochState {
+        long epoch;
+        byte[] kReq;
+        long highestSeq;
+        Set<Long> seenSeqs;
+        Map<Long, String> recentSigs;
+        String lastSig;
+        long graceRemaining;
+    }
+    private PrevEpochState prevEpoch = null;
+
     public CalckSession(String sessionId, byte[] kReq, byte[] kEpoch) {
-        this(sessionId, kReq, kEpoch, 5, null);
+        this(sessionId, kReq, kEpoch, 5, null, 5);
     }
 
     public CalckSession(String sessionId, byte[] kReq, byte[] kEpoch, long windowSize) {
-        this(sessionId, kReq, kEpoch, windowSize, null);
+        this(sessionId, kReq, kEpoch, windowSize, null, 5);
     }
 
     public CalckSession(String sessionId, byte[] kReq, byte[] kEpoch, long windowSize, Long maxClockSkew) {
+        this(sessionId, kReq, kEpoch, windowSize, maxClockSkew, 5);
+    }
+
+    public CalckSession(String sessionId, byte[] kReq, byte[] kEpoch, long windowSize, Long maxClockSkew, long epochGraceWindow) {
         this.sessionId = sessionId;
         this.kReq = kReq;
         this.kEpoch = kEpoch;
         this.windowSize = windowSize;
         this.maxClockSkew = maxClockSkew;
+        this.epochGraceWindow = epochGraceWindow;
     }
 
     private static boolean isValidSha256Hex(String s) {
@@ -58,6 +75,19 @@ public class CalckSession {
     }
 
     public long rotateEpoch() {
+        if (epochGraceWindow > 0) {
+            PrevEpochState prev = new PrevEpochState();
+            prev.epoch = epoch;
+            prev.kReq = kReq;
+            prev.highestSeq = highestSeq;
+            prev.seenSeqs = new HashSet<>(seenSeqs);
+            prev.recentSigs = new HashMap<>(recentSigs);
+            prev.lastSig = lastSig;
+            prev.graceRemaining = epochGraceWindow;
+            this.prevEpoch = prev;
+        } else {
+            this.prevEpoch = null;
+        }
         epoch += 1;
         kReq = CalckCrypto.deriveEpochKey(kEpoch, sessionId, epoch);
         highestSeq = 0;
@@ -107,24 +137,80 @@ public class CalckSession {
         if (token.seq() < 1) {
             throw new CalckException("INVALID_TOKEN_FORMAT", "seq must be >= 1");
         }
-        if (token.epoch() != epoch) {
-            throw new CalckException("EPOCH_MISMATCH", "expected " + epoch + ", got " + token.epoch());
-        }
         if (maxClockSkew != null) {
             long now = nowUtcUnix != null ? nowUtcUnix : Instant.now().getEpochSecond();
             if (Math.abs(now - timestampUtcUnix) > maxClockSkew) {
                 throw new CalckException("TIMESTAMP_EXPIRED");
             }
         }
+        String bodyHash = CalckCrypto.sha256Hex(body);
+        if (expectedBodyHash != null && !expectedBodyHash.equalsIgnoreCase(bodyHash)) {
+            throw new CalckException("BODY_HASH_MISMATCH");
+        }
+
+        if (token.epoch() == epoch + 1 && token.seq() == 1) {
+            byte[] nextKReq = CalckCrypto.deriveEpochKey(kEpoch, sessionId, token.epoch());
+            String pHash = CalckCanonical.computePrevSigHash(sessionId, 1, null);
+            String pPayload = CalckCanonical.buildCanonicalPayload(
+                    sessionId, token.epoch(), 1, timestampUtcUnix, method, path, sortedQueryString, bodyHash, pHash);
+            if (CalckCrypto.verifyHmacB64Url(nextKReq, pPayload, token.sig())) {
+                rotateEpoch();
+                seenSeqs.add(1L);
+                recentSigs.put(1L, token.sig());
+                highestSeq = 1;
+                lastSig = token.sig();
+                return;
+            }
+            throw new CalckException("EPOCH_MISMATCH", "expected " + epoch + ", got " + token.epoch());
+        }
+
+        if (token.epoch() != epoch) {
+            if (prevEpoch != null && token.epoch() == prevEpoch.epoch && prevEpoch.graceRemaining > 0) {
+                if (prevEpoch.seenSeqs.contains(token.seq())) {
+                    throw new CalckException("REPLAY_DETECTED", "seq " + token.seq() + " already seen");
+                }
+                if (prevEpoch.highestSeq >= windowSize && token.seq() <= prevEpoch.highestSeq - windowSize) {
+                    throw new CalckException("OUT_OF_WINDOW", "seq " + token.seq() + " outside sliding window");
+                }
+                String pHash;
+                if (token.seq() == 1) {
+                    pHash = CalckCanonical.computePrevSigHash(sessionId, 1, null);
+                } else if (prevEpoch.recentSigs.containsKey(token.seq() - 1)) {
+                    pHash = CalckCrypto.sha256Hex(prevEpoch.recentSigs.get(token.seq() - 1).getBytes(StandardCharsets.UTF_8));
+                } else if (prevSigHashOverride != null) {
+                    String norm = prevSigHashOverride.toLowerCase(Locale.ROOT);
+                    if (!isValidSha256Hex(norm)) {
+                        throw new CalckException("INVALID_SIGNATURE");
+                    }
+                    pHash = norm;
+                } else {
+                    pHash = CalckCanonical.computePrevSigHash(sessionId, token.seq(), prevEpoch.lastSig);
+                }
+                String pPayload = CalckCanonical.buildCanonicalPayload(
+                        sessionId, token.epoch(), token.seq(), timestampUtcUnix, method, path, sortedQueryString, bodyHash, pHash);
+                if (!CalckCrypto.verifyHmacB64Url(prevEpoch.kReq, pPayload, token.sig())) {
+                    throw new CalckException("INVALID_SIGNATURE");
+                }
+                prevEpoch.seenSeqs.add(token.seq());
+                prevEpoch.recentSigs.put(token.seq(), token.sig());
+                if (token.seq() > prevEpoch.highestSeq) {
+                    prevEpoch.highestSeq = token.seq();
+                    prevEpoch.lastSig = token.sig();
+                }
+                prevEpoch.graceRemaining -= 1;
+                if (prevEpoch.graceRemaining <= 0) {
+                    prevEpoch = null;
+                }
+                return;
+            }
+            throw new CalckException("EPOCH_MISMATCH", "expected " + epoch + ", got " + token.epoch());
+        }
+
         if (seenSeqs.contains(token.seq())) {
             throw new CalckException("REPLAY_DETECTED", "seq " + token.seq() + " already seen");
         }
         if (highestSeq >= windowSize && token.seq() <= highestSeq - windowSize) {
             throw new CalckException("OUT_OF_WINDOW", "seq " + token.seq() + " outside sliding window");
-        }
-        String bodyHash = CalckCrypto.sha256Hex(body);
-        if (expectedBodyHash != null && !expectedBodyHash.equalsIgnoreCase(bodyHash)) {
-            throw new CalckException("BODY_HASH_MISMATCH");
         }
 
         Long pendingSeq = null;
