@@ -3,5 +3,22 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+
+    <PackageId>Calck.Auth</PackageId>
+    <Version>0.3.0</Version>
+    <Authors>EdwinAbreu47</Authors>
+    <Description>.NET implementation of CAP Auth Lock (CALCK) v1 — contextual HTTP request signing and stateful session authentication (X25519 + HKDF-SHA256 + HMAC-SHA256 + sliding window).</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/EdwinAbreu47/CALCK</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/EdwinAbreu47/CALCK</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>auth;cryptography;hmac;x25519;calck</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
 </Project>

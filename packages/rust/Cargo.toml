@@ -4,6 +4,10 @@ version = "0.3.0"
 edition = "2021"
 description = "Reference implementation of CAP Auth Lock (CALCK) v1"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/EdwinAbreu47/CALCK"
+keywords = ["auth", "cryptography", "hmac", "x25519", "calck"]
+categories = ["authentication", "cryptography"]
 
 [dependencies]
 base64 = "0.22"
