@@ -1,4 +1,4 @@
-# io.calck:calck-auth
+# io.github.edwinabreu47:calck-auth
 
 Java 17+ implementation of **CAP Auth Lock (CALCK) v1** — contextual HTTP request signing and stateful session authentication (`X25519` + `HKDF-SHA256` + `HMAC-SHA256` + sliding window + graceful epoch rotation) using only standard `javax.crypto` & `java.security` APIs.
 
@@ -8,7 +8,7 @@ Java 17+ implementation of **CAP Auth Lock (CALCK) v1** — contextual HTTP requ
 
 ```xml
 <dependency>
-  <groupId>io.calck</groupId>
+  <groupId>io.github.edwinabreu47</groupId>
   <artifactId>calck-auth</artifactId>
   <version>0.3.0</version>
 </dependency>
@@ -17,7 +17,7 @@ Java 17+ implementation of **CAP Auth Lock (CALCK) v1** — contextual HTTP requ
 ### Gradle
 
 ```groovy
-implementation 'io.calck:calck-auth:0.3.0'
+implementation 'io.github.edwinabreu47:calck-auth:0.3.0'
 ```
 
 ## Quick Start
