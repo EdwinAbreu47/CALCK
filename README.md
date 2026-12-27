@@ -24,8 +24,11 @@
 | [`/packages/python`](packages/python) | `calck-auth` + Django REST Framework (`CalckAuthentication`) |
 | [`/packages/typescript`](packages/typescript) | `calck-core` + Ionic/Angular `HttpInterceptor` |
 | [`/packages/dotnet`](packages/dotnet) | `Calck.Auth` (.NET 10 / `System.Security.Cryptography`) |
-| [`/packages/java`](packages/java) | `io.calck.auth` (Java 17+ / `javax.crypto` & `java.security`) |
+| [`/packages/java`](packages/java) | `io.github.edwinabreu47:calck-auth` (Java 17+ / `javax.crypto` & `java.security`) |
 | [`/scripts/verify_all.ps1`](scripts/verify_all.ps1) | Global verification script for all 5 ecosystems |
+| [`SECURITY.md`](SECURITY.md) | Vulnerability disclosure policy & supported versions |
+| [`CRYPTO-INVENTORY.md`](CRYPTO-INVENTORY.md) | Cryptographic Bill of Materials (CBOM), KMS/HSM & FIPS 140-3 guide |
+| [`/spec/FAPI_OAUTH2_DEFENSE_IN_DEPTH.md`](spec/FAPI_OAUTH2_DEFENSE_IN_DEPTH.md) | Defense-in-depth architecture (CALCK over OAuth 2.0 / FAPI 2.0) |
 
 ---
 
