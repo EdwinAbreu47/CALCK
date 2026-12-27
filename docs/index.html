@@ -304,6 +304,7 @@
       <a href="#sdks">SDKs</a>
       <a href="#simulator">Simulator</a>
       <a href="#benchmarks">Benchmarks</a>
+      <a href="#compliance">Compliance</a>
     </nav>
 
     <div class="header-actions">
@@ -618,6 +619,46 @@
           <tr><td><strong>Out-of-Order Continuity</strong></td><td>Yes (bounded <code>recent_sigs</code> ring buffer)</td><td>N/A</td></tr>
           <tr><td><strong>Epoch Key Rotation</strong></td><td>Yes (<code>HKDF-SHA256</code> + graceful auto-promotion)</td><td>No</td></tr>
           <tr><td><strong>Clock Synchronization</strong></td><td>Optional <code>server_time</code> handshake drift sync</td><td>Manual <code>exp</code>/<code>nbf</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- ENTERPRISE COMPLIANCE, CBOM & DEFENSE IN DEPTH -->
+    <div class="card section-card" id="compliance">
+      <div class="card-header">
+        <h2>Enterprise Compliance, CBOM &amp; Defense in Depth</h2>
+        <div class="header-btn-group">
+          <a class="btn-secondary" style="text-decoration:none;" href="https://github.com/EdwinAbreu47/CALCK/blob/main/SECURITY.md" target="_blank" rel="noopener">SECURITY.md</a>
+          <a class="btn-secondary" style="text-decoration:none;" href="https://github.com/EdwinAbreu47/CALCK/blob/main/CRYPTO-INVENTORY.md" target="_blank" rel="noopener">CRYPTO-INVENTORY.md</a>
+          <a class="btn-secondary" style="text-decoration:none;" href="https://github.com/EdwinAbreu47/CALCK/blob/main/spec/FAPI_OAUTH2_DEFENSE_IN_DEPTH.md" target="_blank" rel="noopener">FAPI 2.0 Architecture</a>
+        </div>
+      </div>
+
+      <div class="feature-grid">
+        <div class="feature-box">
+          <h3>Supply Chain &amp; SCA <span class="sim-status pass">SOC 2 Ready</span></h3>
+          <p><code>SECURITY.md</code> disclosure policy, automated <strong>Trivy SCA</strong> vulnerability scanning (SARIF), <strong>CycloneDX SBOM</strong> generation, and <strong>Build Provenance Attestations + SHA-256</strong> on GitHub Releases.</p>
+        </div>
+        <div class="feature-box">
+          <h3>CBOM, KMS/HSM &amp; FIPS <span class="sim-status pass">PCI-DSS v4.0.1</span></h3>
+          <p>Full Cryptographic Bill of Materials (Req. 3.6 &amp; 12.3.3), KMS Envelope Encryption for <code>K_epoch</code> in Redis, HSM-backed handshake signing, and <strong>FIPS 140-3</strong> TLS 1.3 ECDH P-256/P-384 boundary guidance.</p>
+        </div>
+        <div class="feature-box">
+          <h3>CALCK over OAuth 2.0 <span class="sim-status pass">Fintech / FAPI 2.0</span></h3>
+          <p>3-layer Defense in Depth: <strong>Layer 1</strong> TLS 1.3/mTLS, <strong>Layer 2</strong> OAuth 2.0 / FAPI 2.0 (<code>Bearer</code>/<code>DPoP</code> scopes), and <strong>Layer 3</strong> CALCK contextual integrity via <code>X-Calck-Token</code>.</p>
+        </div>
+      </div>
+
+      <h3 style="margin: 18px 0 6px; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted);">Cryptographic Bill of Materials (CBOM Summary)</h3>
+      <table>
+        <thead>
+          <tr><th>Primitive</th><th>Standard / RFC</th><th>Key / Digest Size</th><th>Purpose in CALCK v1</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>X25519</strong></td><td>RFC 7748</td><td>256-bit (32 bytes)</td><td>Ephemeral Diffie-Hellman handshake key agreement</td></tr>
+          <tr><td><strong>HKDF-SHA256</strong></td><td>RFC 5869 / NIST SP 800-56C</td><td>256-bit IKM &amp; OKM</td><td>Derives <code>K_req</code>, <code>K_epoch</code>, and rotated <code>calck-v1-epoch-N</code> keys</td></tr>
+          <tr><td><strong>HMAC-SHA256</strong></td><td>RFC 2104 / FIPS 198-1</td><td>256-bit key &amp; MAC</td><td>Contextual request signature over 10-line <code>canonical_payload</code></td></tr>
+          <tr><td><strong>SHA-256</strong></td><td>FIPS 180-4</td><td>256-bit (64-char hex)</td><td><code>body_sha256_hex</code> integrity &amp; <code>prev_sig_sha256_hex</code> chaining</td></tr>
         </tbody>
       </table>
     </div>
