@@ -27,6 +27,7 @@ class CalckSession:
         window_size: int = 5,
         max_clock_skew: int | None = None,
         epoch_grace_window: int = 5,
+        epoch_grace_ttl_seconds: int | None = 60,
     ):
         self.session_id = session_id
         self.epoch = 1
@@ -35,6 +36,7 @@ class CalckSession:
         self.window_size = window_size
         self.max_clock_skew = max_clock_skew
         self.epoch_grace_window = epoch_grace_window
+        self.epoch_grace_ttl_seconds = epoch_grace_ttl_seconds
         self.highest_seq = 0
         self.seen_seqs: set[int] = set()
         self.last_sig: str | None = None
@@ -42,8 +44,14 @@ class CalckSession:
         self.pending_prev_hashes: dict[int, str] = {}
         self.prev_epoch: dict | None = None
 
-    def rotate_epoch(self) -> int:
+    def rotate_epoch(self, now_utc_unix: int | None = None) -> int:
         if self.epoch_grace_window > 0:
+            now = int(time.time()) if now_utc_unix is None else now_utc_unix
+            grace_expires_at = (
+                now + self.epoch_grace_ttl_seconds
+                if self.epoch_grace_ttl_seconds is not None
+                else None
+            )
             self.prev_epoch = {
                 "epoch": self.epoch,
                 "k_req": self.k_req,
@@ -51,7 +59,9 @@ class CalckSession:
                 "seen_seqs": set(self.seen_seqs),
                 "last_sig": self.last_sig,
                 "recent_sigs": dict(self.recent_sigs),
+                "pending_prev_hashes": dict(self.pending_prev_hashes),
                 "grace_remaining": self.epoch_grace_window,
+                "grace_expires_at": grace_expires_at,
             }
         else:
             self.prev_epoch = None
@@ -64,14 +74,31 @@ class CalckSession:
         self.pending_prev_hashes.clear()
         return self.epoch
 
+    @staticmethod
+    def _prune_maps(
+        window_size: int,
+        highest_seq: int,
+        seen_seqs: set[int],
+        recent_sigs: dict[int, str],
+        pending_prev_hashes: dict[int, str],
+    ) -> tuple[set[int], dict[int, str], dict[int, str]]:
+        if highest_seq >= window_size:
+            min_keep = highest_seq - window_size + 1
+            return (
+                {s for s in seen_seqs if s >= min_keep},
+                {s: sig for s, sig in recent_sigs.items() if s >= min_keep},
+                {s: h for s, h in pending_prev_hashes.items() if s >= min_keep},
+            )
+        return seen_seqs, recent_sigs, pending_prev_hashes
+
     def _prune_window(self) -> None:
-        if self.highest_seq >= self.window_size:
-            min_keep = self.highest_seq - self.window_size + 1
-            self.seen_seqs = {s for s in self.seen_seqs if s >= min_keep}
-            self.recent_sigs = {s: sig for s, sig in self.recent_sigs.items() if s >= min_keep}
-            self.pending_prev_hashes = {
-                s: h for s, h in self.pending_prev_hashes.items() if s >= min_keep
-            }
+        self.seen_seqs, self.recent_sigs, self.pending_prev_hashes = self._prune_maps(
+            self.window_size,
+            self.highest_seq,
+            self.seen_seqs,
+            self.recent_sigs,
+            self.pending_prev_hashes,
+        )
 
     def sign_request(
         self,
@@ -112,8 +139,8 @@ class CalckSession:
             raise InvalidTokenFormatError("session_id mismatch")
         if token.seq < 1:
             raise InvalidTokenFormatError("seq must be >= 1")
+        now = int(time.time()) if now_utc_unix is None else now_utc_unix
         if self.max_clock_skew is not None:
-            now = int(time.time()) if now_utc_unix is None else now_utc_unix
             if abs(now - timestamp_utc_unix) > self.max_clock_skew:
                 raise TimestampExpiredError()
 
@@ -130,7 +157,7 @@ class CalckSession:
                 method, path, sorted_query_string, body_hash, prev_hash
             )
             if verify_hmac_b64url(next_k_req, payload, token.sig):
-                self.rotate_epoch()
+                self.rotate_epoch(now_utc_unix=now)
                 self.seen_seqs.add(1)
                 self.recent_sigs[1] = token.sig
                 self.highest_seq = 1
@@ -142,10 +169,15 @@ class CalckSession:
         if token.epoch != self.epoch:
             prev = self.prev_epoch
             if prev is not None and token.epoch == prev["epoch"] and prev["grace_remaining"] > 0:
+                grace_expires_at = prev.get("grace_expires_at")
+                if grace_expires_at is not None and now > grace_expires_at:
+                    self.prev_epoch = None
+                    raise EpochMismatchError(self.epoch, token.epoch)
                 if token.seq in prev["seen_seqs"]:
                     raise ReplayDetectedError(token.seq)
                 if prev["highest_seq"] >= self.window_size and token.seq <= prev["highest_seq"] - self.window_size:
                     raise OutOfWindowError(token.seq)
+                recorded_prev_pending: tuple[int, str] | None = None
                 if token.seq == 1:
                     prev_hash = compute_prev_sig_hash(self.session_id, 1, None)
                 elif (token.seq - 1) in prev["recent_sigs"]:
@@ -154,6 +186,10 @@ class CalckSession:
                     norm = prev_sig_hash_override.lower()
                     if not _is_valid_sha256_hex(norm):
                         raise InvalidSignatureError()
+                    min_window = max(0, prev["highest_seq"] - self.window_size) + 1
+                    if (token.seq - 1) < min_window or (token.seq - 1) in prev["seen_seqs"]:
+                        raise InvalidSignatureError()
+                    recorded_prev_pending = (token.seq - 1, norm)
                     prev_hash = norm
                 else:
                     prev_hash = compute_prev_sig_hash(self.session_id, token.seq, prev["last_sig"])
@@ -163,11 +199,25 @@ class CalckSession:
                 )
                 if not verify_hmac_b64url(prev["k_req"], payload, token.sig):
                     raise InvalidSignatureError()
+                prev_pending = prev.setdefault("pending_prev_hashes", {})
+                if token.seq in prev_pending:
+                    if sha256_hex(token.sig.encode("utf-8")) != prev_pending[token.seq]:
+                        raise InvalidSignatureError()
+                    del prev_pending[token.seq]
+                if recorded_prev_pending is not None:
+                    prev_pending[recorded_prev_pending[0]] = recorded_prev_pending[1]
                 prev["seen_seqs"].add(token.seq)
                 prev["recent_sigs"][token.seq] = token.sig
                 if token.seq > prev["highest_seq"]:
                     prev["highest_seq"] = token.seq
                     prev["last_sig"] = token.sig
+                prev["seen_seqs"], prev["recent_sigs"], prev["pending_prev_hashes"] = self._prune_maps(
+                    self.window_size,
+                    prev["highest_seq"],
+                    prev["seen_seqs"],
+                    prev["recent_sigs"],
+                    prev_pending,
+                )
                 prev["grace_remaining"] -= 1
                 if prev["grace_remaining"] <= 0:
                     self.prev_epoch = None

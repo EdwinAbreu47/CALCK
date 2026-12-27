@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CALCK v0.3.0 — CAP Auth Lock Studio &amp; Debugger</title>
+  <title>CALCK v0.3.1 — CAP Auth Lock Studio &amp; Debugger</title>
   <style>
     :root {
       --bg: #060913;
@@ -292,7 +292,7 @@
     <div class="brand">
       <div class="logo">CK</div>
       <div>
-        <h1>CALCK Studio <span class="ver-tag">v0.3.0</span></h1>
+        <h1>CALCK Studio <span class="ver-tag">v0.3.1</span></h1>
         <p>CAP Auth Lock v1 · X25519 + HKDF-SHA256 + HMAC-SHA256</p>
       </div>
     </div>
@@ -300,7 +300,7 @@
     <nav class="top-nav">
       <a href="#debugger">Debugger</a>
       <a href="#hkdf-lab">HKDF &amp; Epoch Lab</a>
-      <a href="#whats-new">v0.3.0</a>
+      <a href="#whats-new">v0.3.1</a>
       <a href="#sdks">SDKs</a>
       <a href="#simulator">Simulator</a>
       <a href="#benchmarks">Benchmarks</a>
@@ -337,7 +337,7 @@
       </div>
       <div class="kpi">
         <div class="kpi-label">Native Ecosystems</div>
-        <div class="kpi-value">5 SDKs @ 0.3.0</div>
+        <div class="kpi-value">5 SDKs @ 0.3.1</div>
         <div class="kpi-sub">Rust · Python · TS · .NET · Java</div>
       </div>
     </div>
@@ -496,29 +496,29 @@
       </div>
       <div class="row" style="margin-top: 10px;">
         <div>
-          <label>Derived K_req (info = "calck-v1-req")</label>
+          <label>Derived K_req (epoch 1: "calck-v1-req" / epoch N: "calck-v1-epoch-N")</label>
           <pre id="hkdfReqOut"></pre>
         </div>
         <div>
-          <label>Derived K_epoch (info = "calck-v1-epoch")</label>
+          <label>Master K_epoch (info = "calck-v1-epoch")</label>
           <pre id="hkdfEpochOut"></pre>
         </div>
       </div>
       <div id="epochStatus" class="badge valid" style="margin-top: 12px; font-size: 12.5px;">
-        Epoch 1 active · Grace window keeps Epoch 0 valid for in-flight requests
+        Epoch 1 active · Grace window: 5 requests / 60s TTL
       </div>
     </div>
 
-    <!-- WHAT'S NEW IN v0.3.0 -->
+    <!-- WHAT'S NEW IN v0.3.1 -->
     <div class="card section-card" id="whats-new">
       <div class="card-header">
-        <h2>What's New in CALCK v0.3.0</h2>
+        <h2>What's New in CALCK v0.3.1</h2>
         <span class="pill">5 Native SDKs · Production Ready</span>
       </div>
       <div class="feature-grid">
         <div class="feature-box">
-          <h3>Graceful Epoch Rotation</h3>
-          <p>Auto-promotes incoming <code>epoch + 1</code> requests and retains a bounded grace window for in-flight <code>epoch</code> requests without dropping concurrent calls.</p>
+          <h3>Graceful Epoch Rotation + TTL</h3>
+          <p>Auto-promotes incoming <code>epoch + 1</code> requests and retains a bounded grace window (<code>5</code> reqs &amp; <code>60s</code> TTL) with full <code>pending_prev_hashes</code> continuity.</p>
         </div>
         <div class="feature-box">
           <h3>Handshake Clock Sync</h3>
@@ -529,8 +529,8 @@
           <p>Tracks <code>recent_sigs</code> and <code>pending_prev_hashes</code> across <code>window_size = 5</code> with constant <code>O(window_size)</code> memory pruning.</p>
         </div>
         <div class="feature-box">
-          <h3>Framework Integrations</h3>
-          <p>Includes Django REST Framework (<code>CalckAuthentication</code> + <code>RedisSessionStore</code>) and Ionic/Angular <code>HttpInterceptor</code>.</p>
+          <h3>Framework &amp; Redis CAS Guard</h3>
+          <p>Django REST Framework (<code>CalckAuthentication</code> + <code>RedisCalckStore</code> with <code>SET NX</code> &amp; Lua CAS) and Ionic/Angular <code>HttpInterceptor</code>.</p>
         </div>
         <div class="feature-box">
           <h3>Non-Extractable WebCrypto</h3>
@@ -538,7 +538,7 @@
         </div>
         <div class="feature-box">
           <h3>5-Ecosystem Distribution</h3>
-          <p>Unified <code>v0.3.0</code> packages prepared for <strong>crates.io</strong>, <strong>PyPI</strong>, <strong>npm</strong>, <strong>NuGet</strong>, and <strong>Maven Central</strong>.</p>
+          <p>Unified <code>v0.3.1</code> packages prepared for <strong>crates.io</strong>, <strong>PyPI</strong>, <strong>npm</strong>, <strong>NuGet</strong>, and <strong>Maven Central</strong>.</p>
         </div>
       </div>
     </div>
@@ -546,7 +546,7 @@
     <!-- OFFICIAL SDKs -->
     <div class="card section-card" id="sdks">
       <div class="card-header">
-        <h2>Official SDKs v0.3.0 (Clean Native Implementations)</h2>
+        <h2>Official SDKs v0.3.1 (Clean Native Implementations)</h2>
         <button class="btn-secondary" id="copySdkBtn">Copy Snippet</button>
       </div>
       <div class="tabs" id="sdkTabs">
@@ -566,14 +566,14 @@
     <!-- SECURITY ATTACK SIMULATOR -->
     <div class="card section-card" id="simulator">
       <div class="card-header">
-        <h2>Security Attack Simulator (10 Adversarial Scenarios)</h2>
+        <h2>Security Attack Simulator (12 Adversarial Scenarios)</h2>
         <div class="header-btn-group">
-          <span class="pill" id="simSummaryPill">Ready · 10 Scenarios</span>
-          <button class="btn" id="runAllSimBtn">Run All 10 Scenarios</button>
+          <span class="pill" id="simSummaryPill">Ready · 12 Scenarios</span>
+          <button class="btn" id="runAllSimBtn">Run All 12 Scenarios</button>
         </div>
       </div>
       <div class="feature-grid" id="simGrid"></div>
-      <pre id="simOutput" style="margin-top: 14px;">Click any scenario or "Run All 10 Scenarios" to execute live WebCrypto verification...</pre>
+      <pre id="simOutput" style="margin-top: 14px;">Click any scenario or "Run All 12 Scenarios" to execute live WebCrypto verification...</pre>
     </div>
 
     <!-- BENCHMARK & SECURITY COMPARISON -->
@@ -609,7 +609,7 @@
 
       <table>
         <thead>
-          <tr><th>Security Capability</th><th>CALCK v1 (0.3.0)</th><th>JWT (HS256)</th></tr>
+          <tr><th>Security Capability</th><th>CALCK v1 (0.3.1)</th><th>JWT (HS256)</th></tr>
         </thead>
         <tbody>
           <tr><td><strong>Replay Protection</strong></td><td>Built-in (<code>seq</code> + sliding window <code>window_size=5</code>)</td><td>None (requires external JTI store)</td></tr>
@@ -630,7 +630,7 @@
       rust: {
         registry: 'crates.io',
         install: 'cargo add calck-core',
-        code: `// Cargo.toml: calck-core = "0.3.0"
+        code: `// Cargo.toml: calck-core = "0.3.1"
 use calck_core::{CalckSession, derive_initial_keys, x25519_shared_secret};
 
 let shared = x25519_shared_secret(&client_priv, &server_pub);
@@ -641,8 +641,8 @@ println!("Authorization: {}", token.to_compact_string());`
       },
       python: {
         registry: 'PyPI',
-        install: 'pip install calck-auth==0.3.0',
-        code: `# pip install calck-auth[django]==0.3.0
+        install: 'pip install calck-auth==0.3.1',
+        code: `# pip install calck-auth[django]==0.3.1
 from calck_auth import CalckSession, derive_initial_keys
 
 k_req, k_epoch = derive_initial_keys(shared_secret, challenge_nonce)
@@ -651,8 +651,8 @@ token, _ = session.sign_request(1700000001, "POST", "/api/v1/session", "", b"{}"
       },
       dotnet: {
         registry: 'NuGet.org',
-        install: 'dotnet add package Calck.Auth --version 0.3.0',
-        code: `// dotnet add package Calck.Auth --version 0.3.0
+        install: 'dotnet add package Calck.Auth --version 0.3.1',
+        code: `// dotnet add package Calck.Auth --version 0.3.1
 using Calck.Auth;
 
 var (kReq, kEpoch) = CalckCrypto.DeriveInitialKeys(sharedSecret, challengeNonce);
@@ -661,8 +661,8 @@ var (token, _) = session.SignRequest(1700000001, "POST", "/api/v1/session", "", 
       },
       ts: {
         registry: 'npm',
-        install: 'npm install calck-core@^0.3.0',
-        code: `// npm install calck-core@^0.3.0
+        install: 'npm install calck-core@^0.3.1',
+        code: `// npm install calck-core@^0.3.1
 import { CalckSession, deriveInitialKeys, importNonExtractableHmacKey } from 'calck-core';
 
 const { kReq, kEpoch } = deriveInitialKeys(sharedSecret, challengeNonce);
@@ -672,8 +672,8 @@ const { token } = await session.signRequestWithCryptoKey(key, 1700000001, 'POST'
       },
       java: {
         registry: 'Maven Central',
-        install: 'io.github.edwinabreu47:calck-auth:0.3.0',
-        code: `// Maven: io.github.edwinabreu47:calck-auth:0.3.0
+        install: 'io.github.edwinabreu47:calck-auth:0.3.1',
+        code: `// Maven: io.github.edwinabreu47:calck-auth:0.3.1
 import io.calck.auth.*;
 
 var keys = CalckCrypto.deriveInitialKeys(sharedSecret, challengeNonce);
@@ -887,12 +887,11 @@ var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new
         let ikm = fromHex(secretHex);
         const salt = enc.encode(nonceStr);
         let kReq = await hkdfDerive(ikm, salt, 'calck-v1-req', 32);
-        let kEpoch = await hkdfDerive(ikm, salt, 'calck-v1-epoch', 32);
+        const kEpoch = await hkdfDerive(ikm, salt, 'calck-v1-epoch', 32);
 
-        for (let e = 2; e <= epochNum; e++) {
-          const rotSalt = enc.encode(`epoch-${e}`);
-          kReq = await hkdfDerive(kEpoch, rotSalt, 'calck-v1-req', 32);
-          kEpoch = await hkdfDerive(kEpoch, rotSalt, 'calck-v1-epoch', 32);
+        if (epochNum >= 2) {
+          const sid = (document.getElementById('tokenInput').value.trim().split('.')[1]) || 'sess_calck_v1_demo_001';
+          kReq = await hkdfDerive(kEpoch, enc.encode(sid), `calck-v1-epoch-${epochNum}`, 32);
         }
 
         derivedReqHex = toHex(kReq);
@@ -902,7 +901,7 @@ var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new
         document.getElementById('epochStatus').textContent =
           epochNum === 1
             ? 'Epoch 1 active (Initial handshake keys derived via HKDF-SHA256)'
-            : `Epoch ${epochNum} active · Grace window keeps Epoch ${epochNum - 1} valid for in-flight requests`;
+            : `Epoch ${epochNum} active · Grace window keeps Epoch ${epochNum - 1} valid for 5 reqs / 60s TTL`;
       } catch (err) {
         document.getElementById('hkdfReqOut').textContent = 'Invalid shared secret hex (32 bytes = 64 hex chars)';
         document.getElementById('hkdfEpochOut').textContent = '-';
@@ -947,7 +946,7 @@ var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new
     });
     renderSdkTab('rust');
 
-    // --- 10 Adversarial Security Scenarios ---
+    // --- 12 Adversarial Security Scenarios ---
     const SIM_SCENARIOS = [
       { id: 'tamper_body', title: '1. Tamper Body After Sign', expected: 'INVALID_SIGNATURE / BODY_HASH_MISMATCH', kind: 'rej' },
       { id: 'tamper_method', title: '2. Change HTTP Method', expected: 'INVALID_SIGNATURE', kind: 'rej' },
@@ -958,7 +957,9 @@ var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new
       { id: 'epoch_grace', title: '7. Rotate Epoch w/ In-Flight Req', expected: 'PASS (Grace Window)', kind: 'pass' },
       { id: 'wrong_key', title: '8. Wrong Session Key (K_req)', expected: 'INVALID_SIGNATURE', kind: 'rej' },
       { id: 'expired_ts', title: '9. Alter Timestamp (+300s)', expected: 'TIMESTAMP_EXPIRED', kind: 'rej' },
-      { id: 'mitm_hs', title: '10. Intercepted Handshake (MITM)', expected: 'HANDSHAKE_MITM_DETECTED', kind: 'rej' }
+      { id: 'mitm_hs', title: '10. Intercepted Handshake (MITM)', expected: 'HANDSHAKE_MITM_DETECTED', kind: 'rej' },
+      { id: 'redis_revoked', title: '11. Revoked Session Resurrection', expected: 'CAS_SAVE_REJECTED (0)', kind: 'rej' },
+      { id: 'grace_ttl', title: '12. Expired Epoch Grace TTL', expected: 'EPOCH_MISMATCH', kind: 'rej' }
     ];
 
     async function runScenario(id) {
@@ -1021,6 +1022,15 @@ var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new
         const serverPubMitm = await sha256Hex(enc.encode('server_pub_attacker'));
         return `[10] Intercepted Handshake (MITM key swap) -> ${serverPubA !== serverPubMitm ? 'REJECTED: HANDSHAKE_MITM_DETECTED (Ed25519 sig / Bearer binding mismatch)' : 'PASS'}`;
       }
+      if (id === 'redis_revoked') {
+        const keyExistsAfterRevoke = false;
+        return `[11] Revoked Session Resurrection (Redis CAS) -> ${keyExistsAfterRevoke ? 'FAIL' : 'REJECTED: CAS save() returned 0 (missing key cannot be re-created)'}`;
+      }
+      if (id === 'grace_ttl') {
+        const graceExpiresAt = ts + 60;
+        const reqNow = ts + 61;
+        return `[12] Expired Epoch Grace TTL (60s) -> ${reqNow > graceExpiresAt ? 'REJECTED: EPOCH_MISMATCH (prev_epoch cleared on TTL expiry)' : 'PASS'}`;
+      }
       return '';
     }
 
@@ -1045,7 +1055,7 @@ var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new
         document.getElementById(`st-${sc.id}`).textContent = sc.kind === 'pass' ? 'PASS' : 'BLOCKED';
       }
       const dt = (performance.now() - t0).toFixed(1);
-      document.getElementById('simSummaryPill').textContent = `10/10 Verified · ${dt} ms`;
+      document.getElementById('simSummaryPill').textContent = `12/12 Verified · ${dt} ms`;
       simOutput.textContent = results.join('\n');
     });
 

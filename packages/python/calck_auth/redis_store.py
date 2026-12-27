@@ -18,11 +18,12 @@ local expected_ver = tonumber(ARGV[1])
 local payload = ARGV[2]
 local ttl = tonumber(ARGV[3])
 local cur = redis.call('GET', key)
-if cur then
-  local decoded = cjson.decode(cur)
-  if tonumber(decoded['version'] or 0) ~= expected_ver then
-    return 0
-  end
+if not cur then
+  return 0
+end
+local decoded = cjson.decode(cur)
+if tonumber(decoded['version'] or 0) ~= expected_ver then
+  return 0
 end
 redis.call('SET', key, payload, 'EX', ttl)
 return 1
@@ -40,6 +41,45 @@ class RedisCalckStore:
 
     def _key(self, session_id: str) -> str:
         return f"{self.prefix}{session_id}"
+
+    def _serialize(self, session: CalckSession, version: int, extra: dict | None = None) -> str:
+        prev_serialized = None
+        if session.prev_epoch is not None:
+            p = session.prev_epoch
+            prev_serialized = {
+                "epoch": p["epoch"],
+                "k_req": base64.b64encode(p["k_req"]).decode("ascii"),
+                "highest_seq": p["highest_seq"],
+                "seen_seqs": sorted(p["seen_seqs"]),
+                "last_sig": p["last_sig"],
+                "recent_sigs": {str(k): v for k, v in p["recent_sigs"].items()},
+                "pending_prev_hashes": {
+                    str(k): v for k, v in p.get("pending_prev_hashes", {}).items()
+                },
+                "grace_remaining": p["grace_remaining"],
+                "grace_expires_at": p.get("grace_expires_at"),
+            }
+        payload = dict(extra or {})
+        payload.update(
+            {
+                "version": version,
+                "k_req": base64.b64encode(session.k_req).decode("ascii"),
+                "k_epoch": base64.b64encode(session.k_epoch).decode("ascii"),
+                "epoch": session.epoch,
+                "highest_seq": session.highest_seq,
+                "seen_seqs": sorted(session.seen_seqs),
+                "last_sig": session.last_sig,
+                "recent_sigs": {str(k): v for k, v in session.recent_sigs.items()},
+                "pending_prev_hashes": {str(k): v for k, v in session.pending_prev_hashes.items()},
+                "prev_epoch": prev_serialized,
+            }
+        )
+        return json.dumps(payload)
+
+    def create_session(self, session: CalckSession, extra: dict | None = None) -> bool:
+        """Creates a new session in Redis using SET NX so revoked/existing keys are not overwritten."""
+        payload = self._serialize(session, version=1, extra=extra)
+        return bool(self.redis.set(self._key(session.session_id), payload, ex=self.ttl_seconds, nx=True))
 
     def load(self, session_id: str, max_clock_skew: int | None = 60) -> tuple[CalckSession, int, dict] | None:
         raw = self.redis.get(self._key(session_id))
@@ -67,41 +107,19 @@ class RedisCalckStore:
                 "seen_seqs": set(p.get("seen_seqs", [])),
                 "last_sig": p.get("last_sig"),
                 "recent_sigs": {int(k): v for k, v in p.get("recent_sigs", {}).items()},
+                "pending_prev_hashes": {
+                    int(k): v for k, v in p.get("pending_prev_hashes", {}).items()
+                },
                 "grace_remaining": int(p["grace_remaining"]),
+                "grace_expires_at": p.get("grace_expires_at"),
             }
         return sess, int(data.get("version", 0)), data
 
     def save(self, session: CalckSession, expected_version: int, extra: dict | None = None) -> bool:
-        prev_serialized = None
-        if session.prev_epoch is not None:
-            p = session.prev_epoch
-            prev_serialized = {
-                "epoch": p["epoch"],
-                "k_req": base64.b64encode(p["k_req"]).decode("ascii"),
-                "highest_seq": p["highest_seq"],
-                "seen_seqs": sorted(p["seen_seqs"]),
-                "last_sig": p["last_sig"],
-                "recent_sigs": {str(k): v for k, v in p["recent_sigs"].items()},
-                "grace_remaining": p["grace_remaining"],
-            }
-        payload = dict(extra or {})
-        payload.update(
-            {
-                "version": expected_version + 1,
-                "k_req": base64.b64encode(session.k_req).decode("ascii"),
-                "k_epoch": base64.b64encode(session.k_epoch).decode("ascii"),
-                "epoch": session.epoch,
-                "highest_seq": session.highest_seq,
-                "seen_seqs": sorted(session.seen_seqs),
-                "last_sig": session.last_sig,
-                "recent_sigs": {str(k): v for k, v in session.recent_sigs.items()},
-                "pending_prev_hashes": {str(k): v for k, v in session.pending_prev_hashes.items()},
-                "prev_epoch": prev_serialized,
-            }
-        )
+        payload = self._serialize(session, version=expected_version + 1, extra=extra)
         ok = self._cas_script(
             keys=[self._key(session.session_id)],
-            args=[expected_version, json.dumps(payload), self.ttl_seconds],
+            args=[expected_version, payload, self.ttl_seconds],
         )
         return bool(ok)
 

@@ -41,4 +41,68 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, CalckError::ReplayDetected(1));
     }
+
+    #[test]
+    fn test_verify_request_enforces_max_clock_skew() {
+        let mut client = CalckSession::new("sess-skew", [0x11u8; 32], [0x22u8; 32]);
+        let mut server = CalckSession::new("sess-skew", [0x11u8; 32], [0x22u8; 32]);
+        server.max_clock_skew = Some(60);
+
+        // Old timestamp (2023) must be rejected by verify_request() against SystemTime::now()
+        let (t_old, _) = client.sign_request(1700000000, "GET", "/ping", "", b"");
+        let err = server
+            .verify_request(&t_old, 1700000000, "GET", "/ping", "", b"", None)
+            .unwrap_err();
+        assert_eq!(err, CalckError::TimestampExpired);
+    }
+
+    #[test]
+    fn test_prev_epoch_grace_ttl_and_pending_prev_hashes() {
+        let mut client = CalckSession::new("sess-grace", [0x11u8; 32], [0x22u8; 32]);
+        let mut server = CalckSession::new("sess-grace", [0x11u8; 32], [0x22u8; 32]);
+        server.epoch_grace_ttl_seconds = Some(30);
+
+        let (t1, _) = client.sign_request(1700000000, "GET", "/1", "", b"");
+        let (t2, p2) = client.sign_request(1700000001, "GET", "/2", "", b"");
+        let (t3, p3) = client.sign_request(1700000002, "GET", "/3", "", b"");
+        let (t4, _) = client.sign_request(1700000003, "GET", "/4", "", b"");
+
+        server
+            .verify_request_at(&t1, 1700000000, "GET", "/1", "", b"", None, Some(1700000002), None)
+            .unwrap();
+        let h3 = p3.lines().nth(9).unwrap();
+        server
+            .verify_request_at(&t3, 1700000002, "GET", "/3", "", b"", Some(h3), Some(1700000002), None)
+            .unwrap();
+
+        // Rotate epoch before seq 2 arrives
+        server.rotate_epoch_at(Some(1700000005));
+
+        // Forged seq 2 with mismatched signature must fail pending_prev_hashes check
+        let mut bad_t2 = t2.clone();
+        bad_t2.sig = "A".repeat(43);
+        let h2 = p2.lines().nth(9).unwrap();
+        let err_bad = server
+            .verify_request_at(&bad_t2, 1700000001, "GET", "/2", "", b"", Some(h2), Some(1700000010), None)
+            .unwrap_err();
+        assert_eq!(err_bad, CalckError::InvalidSignature);
+
+        // Valid seq 2 succeeds inside TTL
+        server
+            .verify_request_at(&t2, 1700000001, "GET", "/2", "", b"", Some(h2), Some(1700000010), None)
+            .unwrap();
+
+        // After grace TTL expires (1700000005 + 30 < 1700000040), seq 4 is rejected
+        let err_exp = server
+            .verify_request_at(&t4, 1700000003, "GET", "/4", "", b"", None, Some(1700000040), None)
+            .unwrap_err();
+        assert_eq!(
+            err_exp,
+            CalckError::EpochMismatch {
+                expected: 2,
+                got: 1,
+            }
+        );
+        assert!(server.prev_epoch.is_none());
+    }
 }

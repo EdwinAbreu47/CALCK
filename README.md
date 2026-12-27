@@ -22,7 +22,7 @@
 | [`/vectors`](vectors/vectors_v1.json) | Rust test vector generator and official `vectors_v1.json` |
 | [`/packages/rust`](packages/rust) | Reference crate `calck-core` |
 | [`/packages/python`](packages/python) | `calck-auth` + Django REST Framework (`CalckAuthentication`) |
-| [`/packages/typescript`](packages/typescript) | `@calck/core` + Ionic/Angular `HttpInterceptor` |
+| [`/packages/typescript`](packages/typescript) | `calck-core` + Ionic/Angular `HttpInterceptor` |
 | [`/packages/dotnet`](packages/dotnet) | `Calck.Auth` (.NET 10 / `System.Security.Cryptography`) |
 | [`/packages/java`](packages/java) | `io.calck.auth` (Java 17+ / `javax.crypto` & `java.security`) |
 | [`/scripts/verify_all.ps1`](scripts/verify_all.ps1) | Global verification script for all 5 ecosystems |
