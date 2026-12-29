@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
+
 use crate::canonical::{build_canonical_payload, compute_prev_sig_hash};
 use crate::crypto::{derive_epoch_key, sha256_hex, sign_hmac_b64url, verify_hmac_b64url};
 use crate::error::CalckError;
@@ -17,7 +19,7 @@ fn current_unix_ts() -> u64 {
         .unwrap_or(0)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrevEpochState {
     pub epoch: u64,
     pub k_req: [u8; 32],
@@ -32,7 +34,7 @@ pub struct PrevEpochState {
 
 /// Stateful CALCK v1 session supporting sliding window replay protection,
 /// bounded out-of-order signature ring buffer, and graceful epoch rotation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CalckSession {
     pub session_id: String,
     pub epoch: u64,

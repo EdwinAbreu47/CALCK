@@ -10,14 +10,14 @@ Java 17+ implementation of **CAP Auth Lock (CALCK) v1** — contextual HTTP requ
 <dependency>
   <groupId>io.github.edwinabreu47</groupId>
   <artifactId>calck-auth</artifactId>
-  <version>0.3.1</version>
+  <version>0.3.2</version>
 </dependency>
 ```
 
 ### Gradle
 
 ```groovy
-implementation 'io.github.edwinabreu47:calck-auth:0.3.1'
+implementation 'io.github.edwinabreu47:calck-auth:0.3.2'
 ```
 
 ## Quick Start

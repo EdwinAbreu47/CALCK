@@ -1,9 +1,11 @@
 import { buildCanonicalPayload, computePrevSigHash } from "./canonical.js";
 import {
   deriveEpochKey,
+  fromBase64UrlNoPad,
   sha256Hex,
   signHmacB64Url,
   signHmacB64UrlWithCryptoKey,
+  toBase64UrlNoPad,
   verifyHmacB64Url,
 } from "./crypto.js";
 import { CalckError } from "./errors.js";
@@ -11,6 +13,49 @@ import { CalckToken } from "./token.js";
 
 function isValidSha256Hex(value: string): boolean {
   return value.length === 64 && /^[0-9a-f]{64}$/.test(value);
+}
+
+function mapToRecord(map: Map<number, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of map.entries()) {
+    out[String(k)] = v;
+  }
+  return out;
+}
+
+function recordToMap(rec?: Record<string, string>): Map<number, string> {
+  const map = new Map<number, string>();
+  if (!rec) return map;
+  for (const [k, v] of Object.entries(rec)) {
+    map.set(Number(k), v);
+  }
+  return map;
+}
+
+export interface SerializedPrevEpochState {
+  epoch: number;
+  kReq: string;
+  highestSeq: number;
+  seenSeqs: number[];
+  lastSig?: string;
+  recentSigs: Record<string, string>;
+  graceRemaining: number;
+}
+
+export interface SerializedCalckSession {
+  sessionId: string;
+  kReq: string;
+  kEpoch: string;
+  windowSize: number;
+  maxClockSkew?: number;
+  epochGraceWindow: number;
+  epoch: number;
+  highestSeq: number;
+  seenSeqs: number[];
+  lastSig?: string;
+  recentSigs: Record<string, string>;
+  pendingPrevHashes: Record<string, string>;
+  prevEpoch?: SerializedPrevEpochState;
 }
 
 export interface PrevEpochState {
@@ -311,5 +356,64 @@ export class CalckSession {
       this.lastSig = token.sig;
     }
     this.pruneWindow();
+  }
+
+  toJSON(): SerializedCalckSession {
+    return {
+      sessionId: this.sessionId,
+      kReq: toBase64UrlNoPad(this.kReq),
+      kEpoch: toBase64UrlNoPad(this.kEpoch),
+      windowSize: this.windowSize,
+      ...(this.maxClockSkew !== undefined ? { maxClockSkew: this.maxClockSkew } : {}),
+      epochGraceWindow: this.epochGraceWindow,
+      epoch: this.epoch,
+      highestSeq: this.highestSeq,
+      seenSeqs: Array.from(this.seenSeqs).sort((a, b) => a - b),
+      ...(this.lastSig !== undefined ? { lastSig: this.lastSig } : {}),
+      recentSigs: mapToRecord(this.recentSigs),
+      pendingPrevHashes: mapToRecord(this.pendingPrevHashes),
+      ...(this.prevEpoch !== undefined
+        ? {
+            prevEpoch: {
+              epoch: this.prevEpoch.epoch,
+              kReq: toBase64UrlNoPad(this.prevEpoch.kReq),
+              highestSeq: this.prevEpoch.highestSeq,
+              seenSeqs: Array.from(this.prevEpoch.seenSeqs).sort((a, b) => a - b),
+              ...(this.prevEpoch.lastSig !== undefined ? { lastSig: this.prevEpoch.lastSig } : {}),
+              recentSigs: mapToRecord(this.prevEpoch.recentSigs),
+              graceRemaining: this.prevEpoch.graceRemaining,
+            },
+          }
+        : {}),
+    };
+  }
+
+  static fromJSON(data: SerializedCalckSession): CalckSession {
+    const sess = new CalckSession(
+      data.sessionId,
+      fromBase64UrlNoPad(data.kReq),
+      fromBase64UrlNoPad(data.kEpoch),
+      data.windowSize ?? 5,
+      data.maxClockSkew,
+      data.epochGraceWindow ?? 5
+    );
+    sess.epoch = data.epoch ?? 1;
+    sess.highestSeq = data.highestSeq ?? 0;
+    sess.seenSeqs = new Set(data.seenSeqs ?? []);
+    sess.lastSig = data.lastSig;
+    sess.recentSigs = recordToMap(data.recentSigs);
+    sess.pendingPrevHashes = recordToMap(data.pendingPrevHashes);
+    if (data.prevEpoch) {
+      sess.prevEpoch = {
+        epoch: data.prevEpoch.epoch,
+        kReq: fromBase64UrlNoPad(data.prevEpoch.kReq),
+        highestSeq: data.prevEpoch.highestSeq,
+        seenSeqs: new Set(data.prevEpoch.seenSeqs ?? []),
+        lastSig: data.prevEpoch.lastSig,
+        recentSigs: recordToMap(data.prevEpoch.recentSigs),
+        graceRemaining: data.prevEpoch.graceRemaining,
+      };
+    }
+    return sess;
   }
 }

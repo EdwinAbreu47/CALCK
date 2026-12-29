@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "calck-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64",
  "hex",
@@ -27,6 +27,7 @@ dependencies = [
  "hmac",
  "rand_core",
  "serde",
+ "serde_json",
  "sha2",
  "thiserror",
  "x25519-dalek",

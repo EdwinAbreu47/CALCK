@@ -114,4 +114,36 @@ public class VectorTests
             freshS.VerifyRequest(tokT, 1700000020, "POST", "/api/v1/transfer", "", Encoding.UTF8.GetBytes(v8.GetProperty("tampered_body_utf8").GetString()!)));
         Assert.Equal(v8.GetProperty("expected_error_code").GetString(), tamperEx.Code);
     }
+
+    [Fact]
+    public void SessionToJsonFromJsonRoundtrip()
+    {
+        var kReq = Enumerable.Repeat((byte)0x11, 32).ToArray();
+        var kEpoch = Enumerable.Repeat((byte)0x22, 32).ToArray();
+        var client = new CalckSession("sess_net_ser", kReq, kEpoch);
+        var server = new CalckSession("sess_net_ser", kReq, kEpoch);
+
+        var (t1, _) = client.SignRequest(1700000001, "POST", "/api/pay", "", Encoding.UTF8.GetBytes("{}"));
+        server.VerifyRequest(t1, 1700000001, "POST", "/api/pay", "", Encoding.UTF8.GetBytes("{}"));
+
+        client = CalckSession.FromJson(client.ToJson());
+        server = CalckSession.FromJson(server.ToJson());
+
+        var (t2, _) = client.SignRequest(1700000002, "GET", "/api/pay", "", Array.Empty<byte>());
+        Assert.Equal(2UL, t2.Seq);
+        server.VerifyRequest(t2, 1700000002, "GET", "/api/pay", "", Array.Empty<byte>());
+
+        var (t3InFlight, _) = client.SignRequest(1700000003, "GET", "/api/inflight", "", Array.Empty<byte>());
+        client.RotateEpoch();
+        server.RotateEpoch();
+
+        client = CalckSession.FromJson(client.ToJson());
+        server = CalckSession.FromJson(server.ToJson());
+        Assert.Equal(2UL, client.Epoch);
+        Assert.Equal(2UL, server.Epoch);
+
+        var (tEp2, _) = client.SignRequest(1700000004, "POST", "/api/next", "", Encoding.UTF8.GetBytes("ok"));
+        server.VerifyRequest(tEp2, 1700000004, "POST", "/api/next", "", Encoding.UTF8.GetBytes("ok"));
+        server.VerifyRequest(t3InFlight, 1700000003, "GET", "/api/inflight", "", Array.Empty<byte>());
+    }
 }

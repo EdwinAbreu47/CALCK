@@ -1,3 +1,4 @@
+import base64
 import time
 
 from .canonical import build_canonical_payload, compute_prev_sig_hash
@@ -266,3 +267,71 @@ class CalckSession:
             self.highest_seq = token.seq
             self.last_sig = token.sig
         self._prune_window()
+
+    def to_dict(self) -> dict:
+        prev_serialized = None
+        if self.prev_epoch is not None:
+            p = self.prev_epoch
+            prev_serialized = {
+                "epoch": p["epoch"],
+                "k_req": base64.b64encode(p["k_req"]).decode("ascii"),
+                "highest_seq": p["highest_seq"],
+                "seen_seqs": sorted(p["seen_seqs"]),
+                "last_sig": p["last_sig"],
+                "recent_sigs": {str(k): v for k, v in p["recent_sigs"].items()},
+                "pending_prev_hashes": {
+                    str(k): v for k, v in p.get("pending_prev_hashes", {}).items()
+                },
+                "grace_remaining": p["grace_remaining"],
+                "grace_expires_at": p.get("grace_expires_at"),
+            }
+        return {
+            "session_id": self.session_id,
+            "k_req": base64.b64encode(self.k_req).decode("ascii"),
+            "k_epoch": base64.b64encode(self.k_epoch).decode("ascii"),
+            "window_size": self.window_size,
+            "max_clock_skew": self.max_clock_skew,
+            "epoch_grace_window": self.epoch_grace_window,
+            "epoch_grace_ttl_seconds": self.epoch_grace_ttl_seconds,
+            "epoch": self.epoch,
+            "highest_seq": self.highest_seq,
+            "seen_seqs": sorted(self.seen_seqs),
+            "last_sig": self.last_sig,
+            "recent_sigs": {str(k): v for k, v in self.recent_sigs.items()},
+            "pending_prev_hashes": {str(k): v for k, v in self.pending_prev_hashes.items()},
+            "prev_epoch": prev_serialized,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "CalckSession":
+        sess = cls(
+            data["session_id"],
+            base64.b64decode(data["k_req"]),
+            base64.b64decode(data["k_epoch"]),
+            window_size=int(data.get("window_size", 5)),
+            max_clock_skew=data.get("max_clock_skew"),
+            epoch_grace_window=int(data.get("epoch_grace_window", 5)),
+            epoch_grace_ttl_seconds=data.get("epoch_grace_ttl_seconds", 60),
+        )
+        sess.epoch = int(data.get("epoch", 1))
+        sess.highest_seq = int(data.get("highest_seq", 0))
+        sess.seen_seqs = set(data.get("seen_seqs", []))
+        sess.last_sig = data.get("last_sig")
+        sess.recent_sigs = {int(k): v for k, v in data.get("recent_sigs", {}).items()}
+        sess.pending_prev_hashes = {int(k): v for k, v in data.get("pending_prev_hashes", {}).items()}
+        if data.get("prev_epoch"):
+            p = data["prev_epoch"]
+            sess.prev_epoch = {
+                "epoch": int(p["epoch"]),
+                "k_req": base64.b64decode(p["k_req"]),
+                "highest_seq": int(p["highest_seq"]),
+                "seen_seqs": set(p.get("seen_seqs", [])),
+                "last_sig": p.get("last_sig"),
+                "recent_sigs": {int(k): v for k, v in p.get("recent_sigs", {}).items()},
+                "pending_prev_hashes": {
+                    int(k): v for k, v in p.get("pending_prev_hashes", {}).items()
+                },
+                "grace_remaining": int(p["grace_remaining"]),
+                "grace_expires_at": p.get("grace_expires_at"),
+            }
+        return sess

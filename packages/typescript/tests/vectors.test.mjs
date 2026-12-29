@@ -128,3 +128,40 @@ test("CALCK v1 official vectors", () => {
     (err) => err instanceof CalckError && err.code === v8.expected_error_code
   );
 });
+
+test("CalckSession toJSON / fromJSON round-trip preserves seq, epoch, and prevEpoch", () => {
+  const kReq = new Uint8Array(32).fill(0x11);
+  const kEpoch = new Uint8Array(32).fill(0x22);
+  let client = new CalckSession("sess_persist_ts", kReq, kEpoch);
+  let server = new CalckSession("sess_persist_ts", kReq, kEpoch);
+
+  // sign -> serialize -> deserialize -> sign -> verify
+  const { token: t1 } = client.signRequest(1700000001, "POST", "/api/orders", "", utf8ToBytes("{}"));
+  server.verifyRequest(t1, 1700000001, "POST", "/api/orders", "", utf8ToBytes("{}"));
+
+  const clientJson = JSON.stringify(client);
+  const serverJson = JSON.stringify(server);
+  client = CalckSession.fromJSON(JSON.parse(clientJson));
+  server = CalckSession.fromJSON(JSON.parse(serverJson));
+
+  const { token: t2 } = client.signRequest(1700000002, "GET", "/api/orders", "", new Uint8Array());
+  assert.equal(t2.seq, 2);
+  assert.equal(t2.epoch, 1);
+  server.verifyRequest(t2, 1700000002, "GET", "/api/orders", "", new Uint8Array());
+
+  // rotateEpoch -> serialize -> deserialize -> verify (both new epoch and prevEpoch in-flight)
+  const { token: t3InFlight } = client.signRequest(1700000003, "GET", "/api/inflight", "", new Uint8Array());
+  client.rotateEpoch();
+  server.rotateEpoch();
+
+  client = CalckSession.fromJSON(JSON.parse(JSON.stringify(client)));
+  server = CalckSession.fromJSON(JSON.parse(JSON.stringify(server)));
+  assert.equal(client.epoch, 2);
+  assert.equal(server.epoch, 2);
+
+  const { token: tEp2 } = client.signRequest(1700000004, "POST", "/api/next", "", utf8ToBytes("ok"));
+  assert.equal(tEp2.epoch, 2);
+  assert.equal(tEp2.seq, 1);
+  server.verifyRequest(tEp2, 1700000004, "POST", "/api/next", "", utf8ToBytes("ok"));
+  server.verifyRequest(t3InFlight, 1700000003, "GET", "/api/inflight", "", new Uint8Array());
+});

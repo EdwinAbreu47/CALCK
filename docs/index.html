@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CALCK v0.3.1 — CAP Auth Lock Studio &amp; Debugger</title>
+  <title>CALCK v0.3.2 — CAP Auth Lock Studio &amp; Debugger</title>
   <style>
     :root {
       --bg: #060913;
@@ -292,7 +292,7 @@
     <div class="brand">
       <div class="logo">CK</div>
       <div>
-        <h1>CALCK Studio <span class="ver-tag">v0.3.1</span></h1>
+        <h1>CALCK Studio <span class="ver-tag">v0.3.2</span></h1>
         <p>CAP Auth Lock v1 · X25519 + HKDF-SHA256 + HMAC-SHA256</p>
       </div>
     </div>
@@ -300,11 +300,12 @@
     <nav class="top-nav">
       <a href="#debugger">Debugger</a>
       <a href="#hkdf-lab">HKDF &amp; Epoch Lab</a>
-      <a href="#whats-new">v0.3.1</a>
+      <a href="#whats-new">v0.3.2</a>
       <a href="#sdks">SDKs</a>
       <a href="#simulator">Simulator</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#compliance">Compliance</a>
+      <a href="./llms.txt" target="_blank" rel="noopener">llms.txt</a>
     </nav>
 
     <div class="header-actions">
@@ -338,7 +339,7 @@
       </div>
       <div class="kpi">
         <div class="kpi-label">Native Ecosystems</div>
-        <div class="kpi-value">5 SDKs @ 0.3.1</div>
+        <div class="kpi-value">5 SDKs @ 0.3.2</div>
         <div class="kpi-sub">Rust · Python · TS · .NET · Java</div>
       </div>
     </div>
@@ -510,10 +511,10 @@
       </div>
     </div>
 
-    <!-- WHAT'S NEW IN v0.3.1 -->
+    <!-- WHAT'S NEW IN v0.3.2 -->
     <div class="card section-card" id="whats-new">
       <div class="card-header">
-        <h2>What's New in CALCK v0.3.1</h2>
+        <h2>What's New in CALCK v0.3.2</h2>
         <span class="pill">5 Native SDKs · Production Ready</span>
       </div>
       <div class="feature-grid">
@@ -538,8 +539,12 @@
           <p>TypeScript SDK supports <code>CryptoKey</code> (<code>extractable: false</code>) via <code>importNonExtractableHmacKey()</code> to shield <code>K_req</code> from XSS.</p>
         </div>
         <div class="feature-box">
+          <h3>Official Session Persistence</h3>
+          <p>Serialize and restore full session state (<code>epoch</code>, <code>seen_seqs</code>, <code>recent_sigs</code>, <code>prev_epoch</code>) across browser reloads or Redis/SQL via <code>toJSON</code>/<code>fromJSON</code>, Rust <code>serde</code>, <code>to_dict</code>, <code>ToJson</code>, and <code>exportState</code>.</p>
+        </div>
+        <div class="feature-box">
           <h3>5-Ecosystem Distribution</h3>
-          <p>Unified <code>v0.3.1</code> packages prepared for <strong>crates.io</strong>, <strong>PyPI</strong>, <strong>npm</strong>, <strong>NuGet</strong>, and <strong>Maven Central</strong>.</p>
+          <p>Unified <code>v0.3.2</code> packages prepared for <strong>crates.io</strong>, <strong>PyPI</strong>, <strong>npm</strong>, <strong>NuGet</strong>, and <strong>Maven Central</strong> + machine-readable <a href="./llms.txt" target="_blank" rel="noopener" style="color:var(--accent);"><code>llms.txt</code></a>.</p>
         </div>
       </div>
     </div>
@@ -547,8 +552,11 @@
     <!-- OFFICIAL SDKs -->
     <div class="card section-card" id="sdks">
       <div class="card-header">
-        <h2>Official SDKs v0.3.1 (Clean Native Implementations)</h2>
-        <button class="btn-secondary" id="copySdkBtn">Copy Snippet</button>
+        <h2>Official SDKs v0.3.2 (Clean Native Implementations)</h2>
+        <div class="header-btn-group">
+          <a class="btn-secondary" style="text-decoration:none;" href="./llms.txt" target="_blank" rel="noopener">llms.txt (Full Guide)</a>
+          <button class="btn-secondary" id="copySdkBtn">Copy Snippet</button>
+        </div>
       </div>
       <div class="tabs" id="sdkTabs">
         <button class="tab-btn active" data-lang="rust">Rust</button>
@@ -610,7 +618,7 @@
 
       <table>
         <thead>
-          <tr><th>Security Capability</th><th>CALCK v1 (0.3.1)</th><th>JWT (HS256)</th></tr>
+          <tr><th>Security Capability</th><th>CALCK v1 (0.3.2)</th><th>JWT (HS256)</th></tr>
         </thead>
         <tbody>
           <tr><td><strong>Replay Protection</strong></td><td>Built-in (<code>seq</code> + sliding window <code>window_size=5</code>)</td><td>None (requires external JTI store)</td></tr>
@@ -671,55 +679,71 @@
       rust: {
         registry: 'crates.io',
         install: 'cargo add calck-core',
-        code: `// Cargo.toml: calck-core = "0.3.1"
+        code: `// Cargo.toml: calck-core = "0.3.2"
 use calck_core::{CalckSession, derive_initial_keys, x25519_shared_secret};
 
 let shared = x25519_shared_secret(&client_priv, &server_pub);
 let (k_req, k_epoch) = derive_initial_keys(&shared, &challenge_nonce);
 let mut session = CalckSession::new("sess_001", k_req, k_epoch);
 let (token, _payload) = session.sign_request(1700000001, "POST", "/api/v1/session", "", b"{}");
-println!("Authorization: {}", token.to_compact_string());`
+
+// Persist & restore state (Redis / PostgreSQL via serde)
+let saved = serde_json::to_string(&session)?;
+let mut restored: CalckSession = serde_json::from_str(&saved)?;`
       },
       python: {
         registry: 'PyPI',
-        install: 'pip install calck-auth==0.3.1',
-        code: `# pip install calck-auth[django]==0.3.1
+        install: 'pip install calck-auth==0.3.2',
+        code: `# pip install calck-auth[django]==0.3.2
 from calck_auth import CalckSession, derive_initial_keys
 
 k_req, k_epoch = derive_initial_keys(shared_secret, challenge_nonce)
 session = CalckSession("sess_001", k_req, k_epoch, max_clock_skew=60)
-token, _ = session.sign_request(1700000001, "POST", "/api/v1/session", "", b"{}")`
+token, _ = session.sign_request(1700000001, "POST", "/api/v1/session", "", b"{}")
+
+# Persist & restore session state
+restored = CalckSession.from_dict(session.to_dict())`
       },
       dotnet: {
         registry: 'NuGet.org',
-        install: 'dotnet add package Calck.Auth --version 0.3.1',
-        code: `// dotnet add package Calck.Auth --version 0.3.1
+        install: 'dotnet add package Calck.Auth --version 0.3.2',
+        code: `// dotnet add package Calck.Auth --version 0.3.2
 using Calck.Auth;
 
 var (kReq, kEpoch) = CalckCrypto.DeriveInitialKeys(sharedSecret, challengeNonce);
 var session = new CalckSession("sess_001", kReq, kEpoch, maxClockSkew: 60);
-var (token, _) = session.SignRequest(1700000001, "POST", "/api/v1/session", "", Array.Empty<byte>());`
+var (token, _) = session.SignRequest(1700000001, "POST", "/api/v1/session", "", Array.Empty<byte>());
+
+// Persist & restore state (System.Text.Json)
+var restored = CalckSession.FromJson(session.ToJson());`
       },
       ts: {
         registry: 'npm',
-        install: 'npm install calck-core@^0.3.1',
-        code: `// npm install calck-core@^0.3.1
+        install: 'npm install calck-core@^0.3.2',
+        code: `// npm install calck-core@^0.3.2
 import { CalckSession, deriveInitialKeys, importNonExtractableHmacKey } from 'calck-core';
 
 const { kReq, kEpoch } = deriveInitialKeys(sharedSecret, challengeNonce);
 const key = await importNonExtractableHmacKey(kReq);
 const session = new CalckSession('sess_001', kReq, kEpoch, 5, 60);
-const { token } = await session.signRequestWithCryptoKey(key, 1700000001, 'POST', '/api/v1/session', '', new Uint8Array());`
+const { token } = await session.signRequestWithCryptoKey(key, 1700000001, 'POST', '/api/v1/session', '', new Uint8Array());
+
+// Persist across browser F5 / reload
+sessionStorage.setItem('calck_sess', JSON.stringify(session));
+const restored = CalckSession.fromJSON(JSON.parse(sessionStorage.getItem('calck_sess')!));`
       },
       java: {
         registry: 'Maven Central',
-        install: 'io.github.edwinabreu47:calck-auth:0.3.1',
-        code: `// Maven: io.github.edwinabreu47:calck-auth:0.3.1
+        install: 'io.github.edwinabreu47:calck-auth:0.3.2',
+        code: `// Maven: io.github.edwinabreu47:calck-auth:0.3.2
 import io.calck.auth.*;
 
 var keys = CalckCrypto.deriveInitialKeys(sharedSecret, challengeNonce);
 var session = new CalckSession("sess_001", keys.kReq(), keys.kEpoch(), 5, 60L);
-var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new byte[0]);`
+var signed = session.signRequest(1700000001L, "POST", "/api/v1/session", "", new byte[0]);
+
+// Export & restore state snapshot
+var restored = CalckSession.fromState(session.exportState());`
       }
     };
 

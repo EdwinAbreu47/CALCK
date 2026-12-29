@@ -262,4 +262,84 @@ public class CalckSession {
         }
         pruneWindow();
     }
+
+    public record PrevEpochSnapshot(
+            long epoch,
+            byte[] kReq,
+            long highestSeq,
+            Set<Long> seenSeqs,
+            Map<Long, String> recentSigs,
+            String lastSig,
+            long graceRemaining) {}
+
+    public record SessionState(
+            String sessionId,
+            byte[] kReq,
+            byte[] kEpoch,
+            long windowSize,
+            Long maxClockSkew,
+            long epochGraceWindow,
+            long epoch,
+            long highestSeq,
+            Set<Long> seenSeqs,
+            Map<Long, String> recentSigs,
+            Map<Long, String> pendingPrevHashes,
+            String lastSig,
+            PrevEpochSnapshot prevEpoch) {}
+
+    public SessionState exportState() {
+        PrevEpochSnapshot prevSnap = null;
+        if (prevEpoch != null) {
+            prevSnap = new PrevEpochSnapshot(
+                    prevEpoch.epoch,
+                    prevEpoch.kReq.clone(),
+                    prevEpoch.highestSeq,
+                    new HashSet<>(prevEpoch.seenSeqs),
+                    new HashMap<>(prevEpoch.recentSigs),
+                    prevEpoch.lastSig,
+                    prevEpoch.graceRemaining);
+        }
+        return new SessionState(
+                sessionId,
+                kReq.clone(),
+                kEpoch.clone(),
+                windowSize,
+                maxClockSkew,
+                epochGraceWindow,
+                epoch,
+                highestSeq,
+                new HashSet<>(seenSeqs),
+                new HashMap<>(recentSigs),
+                new HashMap<>(pendingPrevHashes),
+                lastSig,
+                prevSnap);
+    }
+
+    public static CalckSession fromState(SessionState state) {
+        CalckSession sess = new CalckSession(
+                state.sessionId(),
+                state.kReq().clone(),
+                state.kEpoch().clone(),
+                state.windowSize(),
+                state.maxClockSkew(),
+                state.epochGraceWindow());
+        sess.epoch = state.epoch();
+        sess.highestSeq = state.highestSeq();
+        sess.seenSeqs.addAll(state.seenSeqs());
+        sess.recentSigs.putAll(state.recentSigs());
+        sess.pendingPrevHashes.putAll(state.pendingPrevHashes());
+        sess.lastSig = state.lastSig();
+        if (state.prevEpoch() != null) {
+            PrevEpochState prev = new PrevEpochState();
+            prev.epoch = state.prevEpoch().epoch();
+            prev.kReq = state.prevEpoch().kReq().clone();
+            prev.highestSeq = state.prevEpoch().highestSeq();
+            prev.seenSeqs = new HashSet<>(state.prevEpoch().seenSeqs());
+            prev.recentSigs = new HashMap<>(state.prevEpoch().recentSigs());
+            prev.lastSig = state.prevEpoch().lastSig();
+            prev.graceRemaining = state.prevEpoch().graceRemaining();
+            sess.prevEpoch = prev;
+        }
+        return sess;
+    }
 }

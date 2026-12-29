@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
 
     <PackageId>Calck.Auth</PackageId>
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <Authors>EdwinAbreu47</Authors>
     <Description>.NET implementation of CAP Auth Lock (CALCK) v1 — contextual HTTP request signing and stateful session authentication (X25519 + HKDF-SHA256 + HMAC-SHA256 + sliding window).</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

@@ -108,4 +108,38 @@ class VectorsTest {
                         v8.get("tampered_body_utf8").asText().getBytes(StandardCharsets.UTF_8)));
         assertEquals(v8.get("expected_error_code").asText(), tamperEx.getCode());
     }
+
+    @Test
+    void testSessionExportAndRestoreState() {
+        byte[] kReq = new byte[32];
+        byte[] kEpoch = new byte[32];
+        java.util.Arrays.fill(kReq, (byte) 0x11);
+        java.util.Arrays.fill(kEpoch, (byte) 0x22);
+
+        CalckSession client = new CalckSession("sess_java_ser", kReq, kEpoch);
+        CalckSession server = new CalckSession("sess_java_ser", kReq, kEpoch);
+
+        var t1 = client.signRequest(1700000001L, "POST", "/api/pay", "", "{}".getBytes(StandardCharsets.UTF_8));
+        server.verifyRequest(t1.token(), 1700000001L, "POST", "/api/pay", "", "{}".getBytes(StandardCharsets.UTF_8));
+
+        client = CalckSession.fromState(client.exportState());
+        server = CalckSession.fromState(server.exportState());
+
+        var t2 = client.signRequest(1700000002L, "GET", "/api/pay", "", new byte[0]);
+        assertEquals(2L, t2.token().seq());
+        server.verifyRequest(t2.token(), 1700000002L, "GET", "/api/pay", "", new byte[0]);
+
+        var t3InFlight = client.signRequest(1700000003L, "GET", "/api/inflight", "", new byte[0]);
+        client.rotateEpoch();
+        server.rotateEpoch();
+
+        client = CalckSession.fromState(client.exportState());
+        server = CalckSession.fromState(server.exportState());
+
+        var tEp2 = client.signRequest(1700000004L, "POST", "/api/next", "", "ok".getBytes(StandardCharsets.UTF_8));
+        assertEquals(2L, tEp2.token().epoch());
+        assertEquals(1L, tEp2.token().seq());
+        server.verifyRequest(tEp2.token(), 1700000004L, "POST", "/api/next", "", "ok".getBytes(StandardCharsets.UTF_8));
+        server.verifyRequest(t3InFlight.token(), 1700000003L, "GET", "/api/inflight", "", new byte[0]);
+    }
 }

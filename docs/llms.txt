@@ -1,0 +1,211 @@
+# CALCK — CAP Auth Lock v1 (v0.3.2)
+
+> Contextual HTTP request signing and stateful session authentication protocol (`X25519` + `HKDF-SHA256` + `HMAC-SHA256` + `SHA-256` + sliding window `window_size=5` + graceful epoch rotation `5 reqs / 60s TTL`). Clean native implementations across 5 ecosystems backed by shared JSON test vectors (`vectors/vectors_v1.json`).
+
+- Studio & Debugger: https://edwinabreu47.github.io/CALCK/
+- Repository: https://github.com/EdwinAbreu47/CALCK
+- Protocol Spec: https://github.com/EdwinAbreu47/CALCK/blob/main/spec/PROTOCOL.md
+- Canonicalization Spec: https://github.com/EdwinAbreu47/CALCK/blob/main/spec/CANONICALIZATION.md
+- Error Codes: https://github.com/EdwinAbreu47/CALCK/blob/main/spec/ERRORS.md
+- Security Policy: https://github.com/EdwinAbreu47/CALCK/blob/main/SECURITY.md
+- CBOM / KMS / FIPS Guide: https://github.com/EdwinAbreu47/CALCK/blob/main/CRYPTO-INVENTORY.md
+- Defense in Depth (OAuth 2.0 / FAPI 2.0): https://github.com/EdwinAbreu47/CALCK/blob/main/spec/FAPI_OAUTH2_DEFENSE_IN_DEPTH.md
+
+---
+
+## Protocol Overview & Invariants
+
+- **Compact Token Format:** `CALCK1.<session_id>.<epoch>.<seq>.<sig>` (77 bytes typical vs 169 bytes JWT).
+- **Key Derivation:**
+  - `K_req = HKDF-SHA256(ikm=shared_secret, salt=challenge_nonce, info="calck-v1-req", len=32)`
+  - `K_epoch = HKDF-SHA256(ikm=shared_secret, salt=challenge_nonce, info="calck-v1-epoch", len=32)`
+  - Epoch rotation (`epoch_number >= 2`): `K_req_next = HKDF-SHA256(ikm=K_epoch, salt=session_id, info="calck-v1-epoch-" + epoch_number, len=32)`
+- **10-line LF-separated Canonical Payload:**
+  `calck-v1\n<session_id>\n<epoch>\n<seq>\n<ts_utc_unix>\n<METHOD>\n<path>\n<sorted_rfc3986_query>\n<body_sha256_hex>\n<prev_sig_sha256_hex>`
+- **HTTP Headers:**
+  - `Authorization: CALCK1.<session_id>.<epoch>.<seq>.<sig>` (or `X-Calck-Token` when coexisting with OAuth 2.0 `Authorization: Bearer`)
+  - `X-Calck-Ts: <utc_unix_seconds>`
+  - `X-Calck-Body-Hash: <body_sha256_hex>`
+  - `X-Calck-Prev-Hash: <prev_sig_sha256_hex>` (optional, for concurrent out-of-order requests)
+- **Sliding Window & Grace Window:**
+  - Default `window_size = 5` (out-of-order ring buffer with `pending_prev_hashes` continuity).
+  - Default `epoch_grace_window = 5` requests and `epoch_grace_ttl_seconds = 60` seconds.
+- **Standard Error Codes:** `INVALID_TOKEN_FORMAT`, `INVALID_SIGNATURE`, `REPLAY_DETECTED`, `OUT_OF_WINDOW`, `EPOCH_MISMATCH`, `TIMESTAMP_EXPIRED`, `BODY_HASH_MISMATCH`.
+
+---
+
+## 1. Rust (`calck-core` v0.3.2 on crates.io)
+
+### Installation
+```toml
+# Cargo.toml
+[dependencies]
+calck-core = "0.3.2"
+serde_json = "1.0"
+```
+
+### Configuration, Signing, Verification & State Persistence (Redis/PostgreSQL)
+```rust
+use calck_core::{
+    CalckSession, CalckToken, derive_initial_keys, generate_x25519_keypair, x25519_shared_secret,
+};
+
+// 1. Handshake & key derivation
+let (client_priv, _client_pub) = generate_x25519_keypair();
+let shared = x25519_shared_secret(&client_priv, &server_pub);
+let (k_req, k_epoch) = derive_initial_keys(&shared, &challenge_nonce);
+
+// 2. Client signing
+let mut client = CalckSession::new("sess_001", k_req, k_epoch);
+let (token, _payload) = client.sign_request(1700000001, "POST", "/api/v1/orders", "", b"{}");
+
+// 3. Server verification (with automatic SystemTime clock skew & 60s epoch grace TTL)
+let mut server = CalckSession::new("sess_001", k_req, k_epoch);
+server.max_clock_skew = Some(60);
+server.epoch_grace_ttl_seconds = Some(60);
+server.verify_request(&token, 1700000001, "POST", "/api/v1/orders", "", b"{}", None)?;
+
+// 4. Persist & restore session state (CalckSession derives Serialize, Deserialize)
+let saved_json = serde_json::to_string(&server)?;
+let mut restored: CalckSession = serde_json::from_str(&saved_json)?;
+```
+
+---
+
+## 2. Python (`calck-auth` v0.3.2 on PyPI)
+
+### Installation
+```bash
+pip install calck-auth==0.3.2
+# Optional Django REST Framework + Redis support:
+pip install "calck-auth[django]==0.3.2" redis
+```
+
+### Configuration, Signing, Verification & Persistence (`to_dict` / `from_dict` + `RedisCalckStore`)
+```python
+from calck_auth import CalckSession, CalckToken, derive_initial_keys, x25519_shared_secret
+
+# 1. Derive initial keys
+shared = x25519_shared_secret(client_priv, server_pub)
+k_req, k_epoch = derive_initial_keys(shared, challenge_nonce)
+
+# 2. Create session (window_size=5, max_clock_skew=60, epoch_grace_window=5, epoch_grace_ttl_seconds=60)
+session = CalckSession("sess_001", k_req, k_epoch, max_clock_skew=60, epoch_grace_ttl_seconds=60)
+token, _ = session.sign_request(1700000001, "POST", "/api/v1/orders", "", b"{}")
+
+# 3. Verify request
+session.verify_request(token, 1700000001, "POST", "/api/v1/orders", "", b"{}")
+
+# 4. Serialize / restore directly
+state_dict = session.to_dict()
+restored = CalckSession.from_dict(state_dict)
+```
+
+### Django REST Framework + Distributed Redis Store (`SET NX` + CAS)
+```python
+import redis
+from calck_auth.redis_store import RedisCalckStore, RedisCalckAuthentication
+
+store = RedisCalckStore(redis.Redis.from_url("redis://localhost:6379/0"), ttl_seconds=43200)
+store.create_session(session, extra={"user_id": 42})  # atomic SET NX
+
+class MyRedisCalckAuth(RedisCalckAuthentication):
+    store = store
+    max_clock_skew = 60
+```
+
+---
+
+## 3. TypeScript / JavaScript / Angular (`calck-core` v0.3.2 on npm)
+
+### Installation
+```bash
+npm install calck-core@^0.3.2
+```
+
+### Configuration, Non-Extractable WebCrypto & SPA Persistence (`toJSON` / `fromJSON`)
+```ts
+import {
+  CalckSession,
+  CalckToken,
+  deriveInitialKeys,
+  importNonExtractableHmacKey,
+} from "calck-core";
+
+// 1. Handshake & session creation
+const { kReq, kEpoch } = deriveInitialKeys(sharedSecret, challengeNonce);
+const session = new CalckSession("sess_001", kReq, kEpoch, 5, 60, 5);
+
+// 2. Sign request (optionally with non-extractable WebCrypto CryptoKey)
+const key = await importNonExtractableHmacKey(kReq);
+const { token } = await session.signRequestWithCryptoKey(
+  key,
+  Math.floor(Date.now() / 1000),
+  "POST",
+  "/api/v1/orders",
+  "",
+  new TextEncoder().encode("{}")
+);
+
+// 3. Persist & restore across browser F5 / reload without resetting epoch or seq
+sessionStorage.setItem("calck_session", JSON.stringify(session));
+const restored = CalckSession.fromJSON(JSON.parse(sessionStorage.getItem("calck_session")!));
+```
+
+### Angular / Ionic `HttpInterceptor`
+```ts
+import { createCalckInterceptor } from "calck-core";
+// Attach createCalckInterceptor(() => restoredSession) to Angular HttpClient providers.
+```
+
+---
+
+## 4. .NET 10 (`Calck.Auth` v0.3.2 on NuGet)
+
+### Installation
+```bash
+dotnet add package Calck.Auth --version 0.3.2
+```
+
+### Configuration, Signing, Verification & Persistence (`ToJson` / `FromJson`)
+```csharp
+using Calck.Auth;
+
+var (kReq, kEpoch) = CalckCrypto.DeriveInitialKeys(sharedSecret, challengeNonce);
+var session = new CalckSession("sess_001", kReq, kEpoch, windowSize: 5, maxClockSkew: 60, epochGraceWindow: 5);
+
+var (token, _) = session.SignRequest(1700000001, "POST", "/api/v1/orders", "", Array.Empty<byte>());
+session.VerifyRequest(token, 1700000001, "POST", "/api/v1/orders", "", Array.Empty<byte>());
+
+// Persist & restore session state (System.Text.Json)
+string json = session.ToJson();
+CalckSession restored = CalckSession.FromJson(json);
+```
+
+---
+
+## 5. Java 17+ (`io.github.edwinabreu47:calck-auth` v0.3.2 on Maven Central)
+
+### Installation
+```xml
+<dependency>
+  <groupId>io.github.edwinabreu47</groupId>
+  <artifactId>calck-auth</artifactId>
+  <version>0.3.2</version>
+</dependency>
+```
+
+### Configuration, Signing, Verification & State Snapshot (`exportState` / `fromState`)
+```java
+import io.calck.auth.*;
+
+var keys = CalckCrypto.deriveInitialKeys(sharedSecret, challengeNonce);
+var session = new CalckSession("sess_001", keys.kReq(), keys.kEpoch(), 5, 60L, 5);
+
+var signed = session.signRequest(1700000001L, "POST", "/api/v1/orders", "", new byte[0]);
+session.verifyRequest(signed.token(), 1700000001L, "POST", "/api/v1/orders", "", new byte[0]);
+
+// Export & restore state snapshot (zero external dependencies)
+CalckSession.SessionState snapshot = session.exportState();
+CalckSession restored = CalckSession.fromState(snapshot);
+```

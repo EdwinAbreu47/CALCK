@@ -124,6 +124,33 @@ class SecurityFixesTests(unittest.TestCase):
             now_utc_unix=1700000010,
         )
 
+    def test_session_to_dict_from_dict_roundtrip(self):
+        client = CalckSession("sess_py_ser", b"\x11" * 32, b"\x22" * 32)
+        server = CalckSession("sess_py_ser", b"\x11" * 32, b"\x22" * 32)
+
+        t1, _ = client.sign_request(1700000001, "POST", "/api/pay", "", b"{}")
+        server.verify_request(t1, 1700000001, "POST", "/api/pay", "", b"{}")
+
+        client = CalckSession.from_dict(json.loads(json.dumps(client.to_dict())))
+        server = CalckSession.from_dict(json.loads(json.dumps(server.to_dict())))
+
+        t2, _ = client.sign_request(1700000002, "GET", "/api/pay", "", b"")
+        self.assertEqual(t2.seq, 2)
+        server.verify_request(t2, 1700000002, "GET", "/api/pay", "", b"")
+
+        t3_inflight, _ = client.sign_request(1700000003, "GET", "/api/inflight", "", b"")
+        client.rotate_epoch(now_utc_unix=1700000004)
+        server.rotate_epoch(now_utc_unix=1700000004)
+
+        client = CalckSession.from_dict(json.loads(json.dumps(client.to_dict())))
+        server = CalckSession.from_dict(json.loads(json.dumps(server.to_dict())))
+        self.assertEqual(client.epoch, 2)
+        self.assertEqual(server.epoch, 2)
+
+        t_ep2, _ = client.sign_request(1700000005, "POST", "/api/next", "", b"ok")
+        server.verify_request(t_ep2, 1700000005, "POST", "/api/next", "", b"ok", now_utc_unix=1700000005)
+        server.verify_request(t3_inflight, 1700000003, "GET", "/api/inflight", "", b"", now_utc_unix=1700000005)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 
 namespace Calck.Auth;
 
@@ -247,5 +248,98 @@ public class CalckSession
             _lastSig = token.Sig;
         }
         PruneWindow();
+    }
+
+    private sealed class PrevEpochSnapshot
+    {
+        public ulong Epoch { get; set; }
+        public string KReq { get; set; } = "";
+        public ulong HighestSeq { get; set; }
+        public List<ulong> SeenSeqs { get; set; } = new();
+        public Dictionary<ulong, string> RecentSigs { get; set; } = new();
+        public string? LastSig { get; set; }
+        public ulong GraceRemaining { get; set; }
+    }
+
+    private sealed class SessionSnapshot
+    {
+        public string SessionId { get; set; } = "";
+        public string KReq { get; set; } = "";
+        public string KEpoch { get; set; } = "";
+        public ulong WindowSize { get; set; } = 5;
+        public ulong? MaxClockSkew { get; set; }
+        public ulong EpochGraceWindow { get; set; } = 5;
+        public ulong Epoch { get; set; } = 1;
+        public ulong HighestSeq { get; set; }
+        public List<ulong> SeenSeqs { get; set; } = new();
+        public Dictionary<ulong, string> RecentSigs { get; set; } = new();
+        public Dictionary<ulong, string> PendingPrevHashes { get; set; } = new();
+        public string? LastSig { get; set; }
+        public PrevEpochSnapshot? PrevEpoch { get; set; }
+    }
+
+    public string ToJson()
+    {
+        var snap = new SessionSnapshot
+        {
+            SessionId = SessionId,
+            KReq = Convert.ToBase64String(KReq),
+            KEpoch = Convert.ToBase64String(KEpoch),
+            WindowSize = WindowSize,
+            MaxClockSkew = MaxClockSkew,
+            EpochGraceWindow = EpochGraceWindow,
+            Epoch = Epoch,
+            HighestSeq = HighestSeq,
+            SeenSeqs = _seenSeqs.OrderBy(x => x).ToList(),
+            RecentSigs = new Dictionary<ulong, string>(_recentSigs),
+            PendingPrevHashes = new Dictionary<ulong, string>(_pendingPrevHashes),
+            LastSig = _lastSig,
+            PrevEpoch = _prevEpoch is null ? null : new PrevEpochSnapshot
+            {
+                Epoch = _prevEpoch.Epoch,
+                KReq = Convert.ToBase64String(_prevEpoch.KReq),
+                HighestSeq = _prevEpoch.HighestSeq,
+                SeenSeqs = _prevEpoch.SeenSeqs.OrderBy(x => x).ToList(),
+                RecentSigs = new Dictionary<ulong, string>(_prevEpoch.RecentSigs),
+                LastSig = _prevEpoch.LastSig,
+                GraceRemaining = _prevEpoch.GraceRemaining,
+            },
+        };
+        return JsonSerializer.Serialize(snap);
+    }
+
+    public static CalckSession FromJson(string json)
+    {
+        var snap = JsonSerializer.Deserialize<SessionSnapshot>(json)
+            ?? throw new CalckException("INVALID_SESSION_STATE", "failed to deserialize session");
+        var sess = new CalckSession(
+            snap.SessionId,
+            Convert.FromBase64String(snap.KReq),
+            Convert.FromBase64String(snap.KEpoch),
+            snap.WindowSize,
+            snap.MaxClockSkew,
+            snap.EpochGraceWindow)
+        {
+            Epoch = snap.Epoch,
+            HighestSeq = snap.HighestSeq,
+            _lastSig = snap.LastSig,
+        };
+        foreach (var s in snap.SeenSeqs) sess._seenSeqs.Add(s);
+        foreach (var kv in snap.RecentSigs) sess._recentSigs[kv.Key] = kv.Value;
+        foreach (var kv in snap.PendingPrevHashes) sess._pendingPrevHashes[kv.Key] = kv.Value;
+        if (snap.PrevEpoch is not null)
+        {
+            sess._prevEpoch = new PrevEpochState
+            {
+                Epoch = snap.PrevEpoch.Epoch,
+                KReq = Convert.FromBase64String(snap.PrevEpoch.KReq),
+                HighestSeq = snap.PrevEpoch.HighestSeq,
+                SeenSeqs = new HashSet<ulong>(snap.PrevEpoch.SeenSeqs),
+                RecentSigs = new Dictionary<ulong, string>(snap.PrevEpoch.RecentSigs),
+                LastSig = snap.PrevEpoch.LastSig,
+                GraceRemaining = snap.PrevEpoch.GraceRemaining,
+            };
+        }
+        return sess;
     }
 }

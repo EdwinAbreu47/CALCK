@@ -51,6 +51,16 @@ export function toBase64UrlNoPad(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+export function fromBase64UrlNoPad(input: string): Uint8Array {
+  const padded = input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
 export function signHmacB64Url(kReq: Uint8Array, canonicalPayload: string): string {
   const mac = hmac(sha256, kReq, utf8ToBytes(canonicalPayload));
   return toBase64UrlNoPad(mac);

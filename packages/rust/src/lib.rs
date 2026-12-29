@@ -105,4 +105,51 @@ mod tests {
         );
         assert!(server.prev_epoch.is_none());
     }
+
+    #[test]
+    fn test_session_serde_roundtrip_sign_and_rotate() {
+        let mut client = CalckSession::new("sess-serde", [0x11u8; 32], [0x22u8; 32]);
+        let mut server = CalckSession::new("sess-serde", [0x11u8; 32], [0x22u8; 32]);
+
+        // sign -> serialize -> deserialize -> sign -> verify
+        let (t1, _) = client.sign_request(1700000001, "POST", "/api/pay", "", b"{}");
+        server
+            .verify_request(&t1, 1700000001, "POST", "/api/pay", "", b"{}", None)
+            .unwrap();
+
+        let client_json = serde_json::to_string(&client).unwrap();
+        let server_json = serde_json::to_string(&server).unwrap();
+        let mut client: CalckSession = serde_json::from_str(&client_json).unwrap();
+        let mut server: CalckSession = serde_json::from_str(&server_json).unwrap();
+
+        let (t2, _) = client.sign_request(1700000002, "GET", "/api/pay", "", b"");
+        assert_eq!(t2.seq, 2);
+        assert_eq!(t2.epoch, 1);
+        server
+            .verify_request(&t2, 1700000002, "GET", "/api/pay", "", b"", None)
+            .unwrap();
+
+        // rotate_epoch -> serialize -> deserialize -> verify (new epoch + in-flight prev_epoch)
+        let (t3_inflight, _) = client.sign_request(1700000003, "GET", "/api/inflight", "", b"");
+        client.rotate_epoch_at(Some(1700000004));
+        server.rotate_epoch_at(Some(1700000004));
+
+        let client: CalckSession =
+            serde_json::from_str(&serde_json::to_string(&client).unwrap()).unwrap();
+        let mut server: CalckSession =
+            serde_json::from_str(&serde_json::to_string(&server).unwrap()).unwrap();
+        let mut client = client;
+        assert_eq!(client.epoch, 2);
+        assert_eq!(server.epoch, 2);
+
+        let (t_ep2, _) = client.sign_request(1700000005, "POST", "/api/next", "", b"ok");
+        assert_eq!(t_ep2.epoch, 2);
+        assert_eq!(t_ep2.seq, 1);
+        server
+            .verify_request_at(&t_ep2, 1700000005, "POST", "/api/next", "", b"ok", None, Some(1700000005), None)
+            .unwrap();
+        server
+            .verify_request_at(&t3_inflight, 1700000003, "GET", "/api/inflight", "", b"", None, Some(1700000005), None)
+            .unwrap();
+    }
 }
