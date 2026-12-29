@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag / version (e.g. v0.3.2)"
+        description: "Release tag / version (e.g. v0.3.3)"
         required: true
-        default: "v0.3.2"
+        default: "v0.3.3"
         type: string
       create_github_release:
         description: "Create GitHub Release with vectors_v1.json"

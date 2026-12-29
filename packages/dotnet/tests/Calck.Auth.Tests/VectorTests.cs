@@ -146,4 +146,41 @@ public class VectorTests
         server.VerifyRequest(tEp2, 1700000004, "POST", "/api/next", "", Encoding.UTF8.GetBytes("ok"));
         server.VerifyRequest(t3InFlight, 1700000003, "GET", "/api/inflight", "", Array.Empty<byte>());
     }
+
+    [Fact]
+    public void CanonicalizeRawQueryMatchesSharedVectors()
+    {
+        var vectorsPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "..", "vectors", "vectors_v1.json"));
+        using var doc = JsonDocument.Parse(File.ReadAllText(vectorsPath));
+        foreach (var v in doc.RootElement.GetProperty("raw_query_vectors").EnumerateArray())
+        {
+            var raw = v.GetProperty("raw_query").GetString()!;
+            var expected = v.GetProperty("expected_canonical_query").GetString()!;
+            Assert.Equal(expected, CalckCanonical.CanonicalizeRawQuery(raw));
+        }
+    }
+
+    [Fact]
+    public void DefaultWindow64Handles25OutOfOrderRequests()
+    {
+        var kReq = Enumerable.Repeat((byte)0x11, 32).ToArray();
+        var kEpoch = Enumerable.Repeat((byte)0x22, 32).ToArray();
+        var client = new CalckSession("sess_net_burst", kReq, kEpoch);
+        var server = new CalckSession("sess_net_burst", kReq, kEpoch);
+        Assert.Equal(64UL, server.WindowSize);
+
+        var reqs = new List<(ulong Idx, CalckToken Token, string PrevHash)>();
+        for (ulong i = 0; i < 25; i++)
+        {
+            var (tok, payload) = client.SignRequest(1700000000 + i, "GET", "/api/burst", "", Array.Empty<byte>());
+            var prevHash = payload.Split('\n')[9];
+            reqs.Add((i, tok, prevHash));
+        }
+
+        reqs.Reverse();
+        foreach (var r in reqs)
+        {
+            server.VerifyRequest(r.Token, 1700000000 + r.Idx, "GET", "/api/burst", "", Array.Empty<byte>(), r.PrevHash);
+        }
+    }
 }

@@ -81,7 +81,7 @@ export class CalckSession {
     public readonly sessionId: string,
     public kReq: Uint8Array,
     public readonly kEpoch: Uint8Array,
-    public readonly windowSize = 5,
+    public readonly windowSize = 64,
     public readonly maxClockSkew?: number,
     public readonly epochGraceWindow = 5
   ) {}
@@ -393,7 +393,7 @@ export class CalckSession {
       data.sessionId,
       fromBase64UrlNoPad(data.kReq),
       fromBase64UrlNoPad(data.kEpoch),
-      data.windowSize ?? 5,
+      data.windowSize ?? 64,
       data.maxClockSkew,
       data.epochGraceWindow ?? 5
     );

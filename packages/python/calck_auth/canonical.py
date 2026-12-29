@@ -1,4 +1,4 @@
-from urllib.parse import quote
+from urllib.parse import quote, unquote_plus
 from .crypto import sha256_hex
 
 
@@ -11,6 +11,22 @@ def canonicalize_query(params: list[tuple[str, str]]) -> str:
         return ""
     encoded = sorted((rfc3986_encode(k), rfc3986_encode(v)) for k, v in params)
     return "&".join(f"{k}={v}" for k, v in encoded)
+
+
+def canonicalize_raw_query(raw_query: str) -> str:
+    trimmed = raw_query[1:] if raw_query.startswith("?") else raw_query
+    if not trimmed:
+        return ""
+    pairs: list[tuple[str, str]] = []
+    for part in trimmed.split("&"):
+        if not part:
+            continue
+        if "=" in part:
+            k, v = part.split("=", 1)
+            pairs.append((unquote_plus(k), unquote_plus(v)))
+        else:
+            pairs.append((unquote_plus(part), ""))
+    return canonicalize_query(pairs)
 
 
 def compute_prev_sig_hash(session_id: str, seq: int, prev_sig: str | None = None) -> str:

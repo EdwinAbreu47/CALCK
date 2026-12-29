@@ -1,6 +1,6 @@
-# CALCK — CAP Auth Lock v1 (v0.3.2)
+# CALCK — CAP Auth Lock v1 (v0.3.3)
 
-> Contextual HTTP request signing and stateful session authentication protocol (`X25519` + `HKDF-SHA256` + `HMAC-SHA256` + `SHA-256` + sliding window `window_size=5` + graceful epoch rotation `5 reqs / 60s TTL`). Clean native implementations across 5 ecosystems backed by shared JSON test vectors (`vectors/vectors_v1.json`).
+> Contextual HTTP request signing and stateful session authentication protocol (`X25519` + `HKDF-SHA256` + `HMAC-SHA256` + `SHA-256` + sliding window `window_size=64` + graceful epoch rotation `5 reqs / 60s TTL`). Clean native implementations across 5 ecosystems backed by shared JSON test vectors (`vectors/vectors_v1.json`).
 
 - Studio & Debugger: https://edwinabreu47.github.io/CALCK/
 - Repository: https://github.com/EdwinAbreu47/CALCK
@@ -28,19 +28,21 @@
   - `X-Calck-Body-Hash: <body_sha256_hex>`
   - `X-Calck-Prev-Hash: <prev_sig_sha256_hex>` (optional, for concurrent out-of-order requests)
 - **Sliding Window & Grace Window:**
-  - Default `window_size = 5` (out-of-order ring buffer with `pending_prev_hashes` continuity).
+  - Default `window_size = 64` (recommended `>= 64` for SPAs/PWAs firing concurrent route-transition requests; configurable for strict endpoints).
   - Default `epoch_grace_window = 5` requests and `epoch_grace_ttl_seconds = 60` seconds.
+- **Raw Query Canonicalization:** Use `canonicalize_raw_query` / `canonicalizeRawQuery` / `CanonicalizeRawQuery` on backend servers so raw URL-encoded query strings (`%20`, `+`, UTF-8, ISO timestamps `:`, valueless flags `?active`) match browser `URL.searchParams` 1:1.
+- **Service Workers (Angular `ngsw-worker.js`):** Exclude authenticated API routes in `ngsw-config.json` or attach header `ngsw-bypass: true` in your HTTP interceptor to avoid `401 (from service worker)` interference.
 - **Standard Error Codes:** `INVALID_TOKEN_FORMAT`, `INVALID_SIGNATURE`, `REPLAY_DETECTED`, `OUT_OF_WINDOW`, `EPOCH_MISMATCH`, `TIMESTAMP_EXPIRED`, `BODY_HASH_MISMATCH`.
 
 ---
 
-## 1. Rust (`calck-core` v0.3.2 on crates.io)
+## 1. Rust (`calck-core` v0.3.3 on crates.io)
 
 ### Installation
 ```toml
 # Cargo.toml
 [dependencies]
-calck-core = "0.3.2"
+calck-core = "0.3.3"
 serde_json = "1.0"
 ```
 
@@ -55,9 +57,10 @@ let (client_priv, _client_pub) = generate_x25519_keypair();
 let shared = x25519_shared_secret(&client_priv, &server_pub);
 let (k_req, k_epoch) = derive_initial_keys(&shared, &challenge_nonce);
 
-// 2. Client signing
+// 2. Client signing (use canonicalize_raw_query for raw URL query strings)
+let sorted_q = calck_core::canonicalize_raw_query("?z=Jos%C3%A9&a=hello+world");
 let mut client = CalckSession::new("sess_001", k_req, k_epoch);
-let (token, _payload) = client.sign_request(1700000001, "POST", "/api/v1/orders", "", b"{}");
+let (token, _payload) = client.sign_request(1700000001, "POST", "/api/v1/orders", &sorted_q, b"{}");
 
 // 3. Server verification (with automatic SystemTime clock skew & 60s epoch grace TTL)
 let mut server = CalckSession::new("sess_001", k_req, k_epoch);
@@ -72,13 +75,13 @@ let mut restored: CalckSession = serde_json::from_str(&saved_json)?;
 
 ---
 
-## 2. Python (`calck-auth` v0.3.2 on PyPI)
+## 2. Python (`calck-auth` v0.3.3 on PyPI)
 
 ### Installation
 ```bash
-pip install calck-auth==0.3.2
+pip install calck-auth==0.3.3
 # Optional Django REST Framework + Redis support:
-pip install "calck-auth[django]==0.3.2" redis
+pip install "calck-auth[django]==0.3.3" redis
 ```
 
 ### Configuration, Signing, Verification & Persistence (`to_dict` / `from_dict` + `RedisCalckStore`)
@@ -89,9 +92,11 @@ from calck_auth import CalckSession, CalckToken, derive_initial_keys, x25519_sha
 shared = x25519_shared_secret(client_priv, server_pub)
 k_req, k_epoch = derive_initial_keys(shared, challenge_nonce)
 
-# 2. Create session (window_size=5, max_clock_skew=60, epoch_grace_window=5, epoch_grace_ttl_seconds=60)
+# 2. Create session (window_size=64, max_clock_skew=60, epoch_grace_window=5, epoch_grace_ttl_seconds=60)
+from calck_auth import canonicalize_raw_query
+sorted_q = canonicalize_raw_query("?z=Jos%C3%A9&a=hello+world")
 session = CalckSession("sess_001", k_req, k_epoch, max_clock_skew=60, epoch_grace_ttl_seconds=60)
-token, _ = session.sign_request(1700000001, "POST", "/api/v1/orders", "", b"{}")
+token, _ = session.sign_request(1700000001, "POST", "/api/v1/orders", sorted_q, b"{}")
 
 # 3. Verify request
 session.verify_request(token, 1700000001, "POST", "/api/v1/orders", "", b"{}")
@@ -116,11 +121,11 @@ class MyRedisCalckAuth(RedisCalckAuthentication):
 
 ---
 
-## 3. TypeScript / JavaScript / Angular (`calck-core` v0.3.2 on npm)
+## 3. TypeScript / JavaScript / Angular (`calck-core` v0.3.3 on npm)
 
 ### Installation
 ```bash
-npm install calck-core@^0.3.2
+npm install calck-core@^0.3.3
 ```
 
 ### Configuration, Non-Extractable WebCrypto & SPA Persistence (`toJSON` / `fromJSON`)
@@ -134,7 +139,8 @@ import {
 
 // 1. Handshake & session creation
 const { kReq, kEpoch } = deriveInitialKeys(sharedSecret, challengeNonce);
-const session = new CalckSession("sess_001", kReq, kEpoch, 5, 60, 5);
+const session = new CalckSession("sess_001", kReq, kEpoch, 64, 60, 5);
+// Helper for raw query strings matching URLSearchParams: canonicalizeRawQuery("?active&a=hello+world")
 
 // 2. Sign request (optionally with non-extractable WebCrypto CryptoKey)
 const key = await importNonExtractableHmacKey(kReq);
@@ -152,19 +158,20 @@ sessionStorage.setItem("calck_session", JSON.stringify(session));
 const restored = CalckSession.fromJSON(JSON.parse(sessionStorage.getItem("calck_session")!));
 ```
 
-### Angular / Ionic `HttpInterceptor`
+### Angular / Ionic `HttpInterceptor` & Service Worker Bypass
 ```ts
 import { createCalckInterceptor } from "calck-core";
 // Attach createCalckInterceptor(() => restoredSession) to Angular HttpClient providers.
+// For PWAs using ngsw-worker.js, exclude authenticated API paths or add 'ngsw-bypass': 'true'.
 ```
 
 ---
 
-## 4. .NET 10 (`Calck.Auth` v0.3.2 on NuGet)
+## 4. .NET 10 (`Calck.Auth` v0.3.3 on NuGet)
 
 ### Installation
 ```bash
-dotnet add package Calck.Auth --version 0.3.2
+dotnet add package Calck.Auth --version 0.3.3
 ```
 
 ### Configuration, Signing, Verification & Persistence (`ToJson` / `FromJson`)
@@ -172,7 +179,8 @@ dotnet add package Calck.Auth --version 0.3.2
 using Calck.Auth;
 
 var (kReq, kEpoch) = CalckCrypto.DeriveInitialKeys(sharedSecret, challengeNonce);
-var session = new CalckSession("sess_001", kReq, kEpoch, windowSize: 5, maxClockSkew: 60, epochGraceWindow: 5);
+var session = new CalckSession("sess_001", kReq, kEpoch, windowSize: 64, maxClockSkew: 60, epochGraceWindow: 5);
+var sortedQ = CalckCanonical.CanonicalizeRawQuery("?z=Jos%C3%A9&a=hello+world");
 
 var (token, _) = session.SignRequest(1700000001, "POST", "/api/v1/orders", "", Array.Empty<byte>());
 session.VerifyRequest(token, 1700000001, "POST", "/api/v1/orders", "", Array.Empty<byte>());
@@ -184,14 +192,14 @@ CalckSession restored = CalckSession.FromJson(json);
 
 ---
 
-## 5. Java 17+ (`io.github.edwinabreu47:calck-auth` v0.3.2 on Maven Central)
+## 5. Java 17+ (`io.github.edwinabreu47:calck-auth` v0.3.3 on Maven Central)
 
 ### Installation
 ```xml
 <dependency>
   <groupId>io.github.edwinabreu47</groupId>
   <artifactId>calck-auth</artifactId>
-  <version>0.3.2</version>
+  <version>0.3.3</version>
 </dependency>
 ```
 
@@ -200,7 +208,8 @@ CalckSession restored = CalckSession.FromJson(json);
 import io.calck.auth.*;
 
 var keys = CalckCrypto.deriveInitialKeys(sharedSecret, challengeNonce);
-var session = new CalckSession("sess_001", keys.kReq(), keys.kEpoch(), 5, 60L, 5);
+var session = new CalckSession("sess_001", keys.kReq(), keys.kEpoch(), 64, 60L, 5);
+String sortedQ = CalckCanonical.canonicalizeRawQuery("?z=Jos%C3%A9&a=hello+world");
 
 var signed = session.signRequest(1700000001L, "POST", "/api/v1/orders", "", new byte[0]);
 session.verifyRequest(signed.token(), 1700000001L, "POST", "/api/v1/orders", "", new byte[0]);

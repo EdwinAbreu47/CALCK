@@ -126,5 +126,27 @@
       "tampered_body_utf8": "{\"amt\":999999}",
       "token": "CALCK1.sess_calck_v1_demo_001.1.1.AUsy6dnAuAxStme2HSln0pKbB3c9dYjGYPxH9roGhXA"
     }
+  ],
+  "raw_query_vectors": [
+    {
+      "id": "raw_query_utf8_spaces_iso_empty_dups",
+      "raw_query": "?z=Jos%C3%A9%20P%C3%A9rez&a=hello+world&from=2026-12-29T00%3A00%3A00Z&active&b=2&b=1",
+      "expected_canonical_query": "a=hello%20world&active=&b=1&b=2&from=2026-12-29T00%3A00%3A00Z&z=Jos%C3%A9%20P%C3%A9rez"
+    },
+    {
+      "id": "raw_query_flag_without_equals",
+      "raw_query": "?active",
+      "expected_canonical_query": "active="
+    },
+    {
+      "id": "raw_query_flag_with_equals",
+      "raw_query": "?active=",
+      "expected_canonical_query": "active="
+    },
+    {
+      "id": "raw_query_no_leading_qmark",
+      "raw_query": "empty=&a=1%2F2&a=0",
+      "expected_canonical_query": "a=0&a=1%2F2&empty="
+    }
   ]
 }

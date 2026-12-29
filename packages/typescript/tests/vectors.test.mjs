@@ -10,6 +10,7 @@ import {
   CalckSession,
   CalckToken,
   canonicalizeQuery,
+  canonicalizeRawQuery,
   deriveEpochKey,
   deriveInitialKeys,
   x25519SharedSecret,
@@ -164,4 +165,31 @@ test("CalckSession toJSON / fromJSON round-trip preserves seq, epoch, and prevEp
   assert.equal(tEp2.seq, 1);
   server.verifyRequest(tEp2, 1700000004, "POST", "/api/next", "", utf8ToBytes("ok"));
   server.verifyRequest(t3InFlight, 1700000003, "GET", "/api/inflight", "", new Uint8Array());
+});
+
+test("canonicalizeRawQuery matches shared raw_query_vectors", () => {
+  const vectorsPath = path.resolve(import.meta.dirname, "../../../vectors/vectors_v1.json");
+  const data = JSON.parse(fs.readFileSync(vectorsPath, "utf8"));
+  for (const v of data.raw_query_vectors) {
+    assert.equal(canonicalizeRawQuery(v.raw_query), v.expected_canonical_query, v.id);
+  }
+});
+
+test("default windowSize=64 handles 25 concurrent out-of-order requests", () => {
+  const kReq = new Uint8Array(32).fill(0x11);
+  const kEpoch = new Uint8Array(32).fill(0x22);
+  const client = new CalckSession("sess_burst_ts", kReq, kEpoch);
+  const server = new CalckSession("sess_burst_ts", kReq, kEpoch);
+  assert.equal(server.windowSize, 64);
+
+  const reqs = [];
+  for (let i = 0; i < 25; i++) {
+    const { token, canonicalPayload } = client.signRequest(1700000000 + i, "GET", "/api/burst", "", new Uint8Array());
+    const prevHash = canonicalPayload.split("\n")[9];
+    reqs.push({ i, token, prevHash });
+  }
+
+  for (const r of reqs.reverse()) {
+    server.verifyRequest(r.token, 1700000000 + r.i, "GET", "/api/burst", "", new Uint8Array(), r.prevHash);
+  }
 });

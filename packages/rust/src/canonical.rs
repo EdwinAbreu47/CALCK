@@ -34,6 +34,65 @@ pub fn canonicalize_query(params: &[(&str, &str)]) -> String {
         .join("&")
 }
 
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_plus(input: &str) -> String {
+    let raw = input.as_bytes();
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < raw.len() => {
+                if let (Some(hi), Some(lo)) = (hex_val(raw[i + 1]), hex_val(raw[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parses a raw HTTP query string (with or without leading `?`) with `URLSearchParams`
+/// parity (`+` as space and UTF-8 `%XX` decoding on keys and values), then canonicalizes it.
+pub fn canonicalize_raw_query(raw_query: &str) -> String {
+    let trimmed = raw_query.strip_prefix('?').unwrap_or(raw_query);
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let decoded: Vec<(String, String)> = trimmed
+        .split('&')
+        .filter(|part| !part.is_empty())
+        .map(|part| match part.split_once('=') {
+            Some((k, v)) => (percent_decode_plus(k), percent_decode_plus(v)),
+            None => (percent_decode_plus(part), String::new()),
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = decoded
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    canonicalize_query(&refs)
+}
+
 /// Computes `prev_sig_sha256_hex`:
 /// - If `seq == 1`: `sha256_hex(session_id.as_bytes())`
 /// - If `seq > 1`: `sha256_hex(prev_sig.as_bytes())`

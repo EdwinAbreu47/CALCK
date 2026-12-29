@@ -1,4 +1,10 @@
-from .canonical import build_canonical_payload, canonicalize_query, compute_prev_sig_hash, rfc3986_encode
+from .canonical import (
+    build_canonical_payload,
+    canonicalize_query,
+    canonicalize_raw_query,
+    compute_prev_sig_hash,
+    rfc3986_encode,
+)
 from .crypto import (
     derive_epoch_key,
     derive_initial_keys,
@@ -18,6 +24,7 @@ __all__ = [
     "CalckToken",
     "build_canonical_payload",
     "canonicalize_query",
+    "canonicalize_raw_query",
     "compute_prev_sig_hash",
     "derive_epoch_key",
     "derive_initial_keys",

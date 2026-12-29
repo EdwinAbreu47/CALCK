@@ -30,7 +30,7 @@ public class CalckSession
     }
     private PrevEpochState? _prevEpoch;
 
-    public CalckSession(string sessionId, byte[] kReq, byte[] kEpoch, ulong windowSize = 5, ulong? maxClockSkew = null, ulong epochGraceWindow = 5)
+    public CalckSession(string sessionId, byte[] kReq, byte[] kEpoch, ulong windowSize = 64, ulong? maxClockSkew = null, ulong epochGraceWindow = 5)
     {
         SessionId = sessionId;
         KReq = kReq;
@@ -266,7 +266,7 @@ public class CalckSession
         public string SessionId { get; set; } = "";
         public string KReq { get; set; } = "";
         public string KEpoch { get; set; } = "";
-        public ulong WindowSize { get; set; } = 5;
+        public ulong WindowSize { get; set; } = 64;
         public ulong? MaxClockSkew { get; set; }
         public ulong EpochGraceWindow { get; set; } = 5;
         public ulong Epoch { get; set; } = 1;

@@ -36,7 +36,7 @@ public class CalckSession {
     private PrevEpochState prevEpoch = null;
 
     public CalckSession(String sessionId, byte[] kReq, byte[] kEpoch) {
-        this(sessionId, kReq, kEpoch, 5, null, 5);
+        this(sessionId, kReq, kEpoch, 64, null, 5);
     }
 
     public CalckSession(String sessionId, byte[] kReq, byte[] kEpoch, long windowSize) {

@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from calck_auth import CalckError, CalckSession
+from calck_auth import CalckError, CalckSession, canonicalize_raw_query
 from calck_auth.redis_store import _SAVE_CAS_LUA, RedisCalckStore
 
 
@@ -150,6 +150,27 @@ class SecurityFixesTests(unittest.TestCase):
         t_ep2, _ = client.sign_request(1700000005, "POST", "/api/next", "", b"ok")
         server.verify_request(t_ep2, 1700000005, "POST", "/api/next", "", b"ok", now_utc_unix=1700000005)
         server.verify_request(t3_inflight, 1700000003, "GET", "/api/inflight", "", b"", now_utc_unix=1700000005)
+
+    def test_canonicalize_raw_query_shared_vectors(self):
+        from pathlib import Path
+        vectors_path = Path(__file__).resolve().parents[3] / "vectors" / "vectors_v1.json"
+        data = json.loads(vectors_path.read_text(encoding="utf-8"))
+        for v in data["raw_query_vectors"]:
+            self.assertEqual(canonicalize_raw_query(v["raw_query"]), v["expected_canonical_query"], v["id"])
+
+    def test_default_window_64_out_of_order_burst(self):
+        client = CalckSession("sess_py_burst", b"\x11" * 32, b"\x22" * 32)
+        server = CalckSession("sess_py_burst", b"\x11" * 32, b"\x22" * 32)
+        self.assertEqual(server.window_size, 64)
+
+        reqs = []
+        for i in range(25):
+            tok, payload = client.sign_request(1700000000 + i, "GET", "/api/burst", "", b"")
+            prev_hash = payload.split("\n")[9]
+            reqs.append((i, tok, prev_hash))
+
+        for i, tok, prev_hash in reversed(reqs):
+            server.verify_request(tok, 1700000000 + i, "GET", "/api/burst", "", b"", prev_sig_hash_override=prev_hash)
 
 
 if __name__ == "__main__":

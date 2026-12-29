@@ -24,6 +24,14 @@ export function canonicalizeQuery(params: Array<[string, string]>): string {
   return encoded.map(([k, v]) => `${k}=${v}`).join("&");
 }
 
+export function canonicalizeRawQuery(rawQuery: string): string {
+  const trimmed = rawQuery.startsWith("?") ? rawQuery.slice(1) : rawQuery;
+  if (trimmed.length === 0) return "";
+  const params: Array<[string, string]> = [];
+  new URLSearchParams(trimmed).forEach((v, k) => params.push([k, v]));
+  return canonicalizeQuery(params);
+}
+
 export function computePrevSigHash(sessionId: string, seq: number, prevSig?: string): string {
   if (seq === 1) {
     return sha256Hex(utf8ToBytes(sessionId));

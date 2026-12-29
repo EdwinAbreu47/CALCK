@@ -1,5 +1,6 @@
 package io.calck.auth;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -38,6 +39,57 @@ public final class CalckCanonical {
             sb.append(encoded.get(i).key()).append('=').append(encoded.get(i).value());
         }
         return sb.toString();
+    }
+
+    private static int hexVal(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    }
+
+    private static String percentDecodePlus(String input) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(input.length());
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (c == '+') {
+                out.write(' ');
+            } else if (c == '%' && i + 2 < input.length()) {
+                int hi = hexVal(input.charAt(i + 1));
+                int lo = hexVal(input.charAt(i + 2));
+                if (hi >= 0 && lo >= 0) {
+                    out.write((hi << 4) | lo);
+                    i += 2;
+                } else {
+                    out.write('%');
+                }
+            } else if (c < 0x80) {
+                out.write(c);
+            } else {
+                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                out.write(utf8, 0, utf8.length);
+            }
+        }
+        return out.toString(StandardCharsets.UTF_8);
+    }
+
+    public static String canonicalizeRawQuery(String rawQuery) {
+        if (rawQuery == null || rawQuery.isEmpty()) return "";
+        String trimmed = rawQuery.startsWith("?") ? rawQuery.substring(1) : rawQuery;
+        if (trimmed.isEmpty()) return "";
+        List<QueryParam> pairs = new ArrayList<>();
+        for (String part : trimmed.split("&", -1)) {
+            if (part.isEmpty()) continue;
+            int idx = part.indexOf('=');
+            if (idx >= 0) {
+                pairs.add(new QueryParam(
+                        percentDecodePlus(part.substring(0, idx)),
+                        percentDecodePlus(part.substring(idx + 1))));
+            } else {
+                pairs.add(new QueryParam(percentDecodePlus(part), ""));
+            }
+        }
+        return canonicalizeQuery(pairs);
     }
 
     public static String computePrevSigHash(String sessionId, long seq, String prevSig) {

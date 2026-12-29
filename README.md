@@ -9,7 +9,7 @@
 - **Key Derivation:** HKDF-SHA256 (`salt = challenge_nonce`, `info = "calck-v1-req"` / `"calck-v1-epoch"`)
 - **Hashing:** SHA-256 (64-char lowercase hex)
 - **Request Signature:** HMAC-SHA256 over UTF-8 `canonical_payload`, encoded as Base64URL without padding
-- **Replay & Concurrency:** Sliding window (`window_size = 5`) + epoch key rotation
+- **Replay & Concurrency:** Sliding window (`window_size = 64` default, configurable) + epoch key rotation
 
 ---
 
@@ -45,6 +45,14 @@ Or individually:
 - **.NET:** `dotnet test packages/dotnet/tests/Calck.Auth.Tests/Calck.Auth.Tests.csproj`
 - **Python:** `cd packages/python && pytest`
 - **Java:** `cd packages/java && mvn test`
+
+---
+
+## Production SPA / PWA & Query Canonicalization Notes
+
+- **Sliding Window (`window_size >= 64`):** SPAs (Angular, React, Vue) and mobile apps routinely fire 10–25+ concurrent requests during route transitions. CALCK defaults to `window_size = 64` across all 5 SDKs (configurable down for strict sequential endpoints).
+- **Raw Query Canonicalization (`canonicalize_raw_query`):** Backends receiving raw URL-encoded query strings should use `canonicalize_raw_query` / `canonicalizeRawQuery` / `CanonicalizeRawQuery` so `%XX` UTF-8 and `+` decoding matches browser `URL.searchParams` 1:1.
+- **Service Workers (e.g. Angular `ngsw-worker.js`):** Exclude authenticated API routes from the Service Worker or send `ngsw-bypass: true` in your HTTP interceptor so the Service Worker does not intercept signed requests or return cached `401 (from service worker)` responses.
 
 ---
 

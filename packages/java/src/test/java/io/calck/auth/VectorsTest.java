@@ -142,4 +142,40 @@ class VectorsTest {
         server.verifyRequest(tEp2.token(), 1700000004L, "POST", "/api/next", "", "ok".getBytes(StandardCharsets.UTF_8));
         server.verifyRequest(t3InFlight.token(), 1700000003L, "GET", "/api/inflight", "", new byte[0]);
     }
+
+    @Test
+    void testCanonicalizeRawQueryMatchesSharedVectors() throws Exception {
+        Path vectorsPath = Path.of("..", "..", "vectors", "vectors_v1.json");
+        JsonNode root = new ObjectMapper().readTree(Files.readString(vectorsPath));
+        for (JsonNode v : root.get("raw_query_vectors")) {
+            assertEquals(
+                    v.get("expected_canonical_query").asText(),
+                    CalckCanonical.canonicalizeRawQuery(v.get("raw_query").asText()),
+                    v.get("id").asText());
+        }
+    }
+
+    @Test
+    void testDefaultWindow64Handles25OutOfOrderRequests() {
+        byte[] kReq = new byte[32];
+        byte[] kEpoch = new byte[32];
+        java.util.Arrays.fill(kReq, (byte) 0x11);
+        java.util.Arrays.fill(kEpoch, (byte) 0x22);
+
+        CalckSession client = new CalckSession("sess_java_burst", kReq, kEpoch);
+        CalckSession server = new CalckSession("sess_java_burst", kReq, kEpoch);
+
+        record Req(long idx, CalckToken token, String prevHash) {}
+        java.util.List<Req> reqs = new java.util.ArrayList<>();
+        for (long i = 0; i < 25; i++) {
+            var signed = client.signRequest(1700000000L + i, "GET", "/api/burst", "", new byte[0]);
+            String prevHash = signed.canonicalPayload().split("\n")[9];
+            reqs.add(new Req(i, signed.token(), prevHash));
+        }
+
+        java.util.Collections.reverse(reqs);
+        for (Req r : reqs) {
+            server.verifyRequest(r.token(), 1700000000L + r.idx(), "GET", "/api/burst", "", new byte[0], r.prevHash());
+        }
+    }
 }

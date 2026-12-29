@@ -59,7 +59,7 @@ impl CalckSession {
             epoch: 1,
             k_req,
             k_epoch,
-            window_size: 5,
+            window_size: 64,
             highest_seq: 0,
             seen_seqs: HashSet::new(),
             last_sig: None,

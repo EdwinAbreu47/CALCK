@@ -37,6 +37,65 @@ public static class CalckCanonical
         return string.Join("&", list.Select(p => $"{p.Key}={p.Value}"));
     }
 
+    private static int HexVal(char c) => c switch
+    {
+        >= '0' and <= '9' => c - '0',
+        >= 'a' and <= 'f' => c - 'a' + 10,
+        >= 'A' and <= 'F' => c - 'A' + 10,
+        _ => -1
+    };
+
+    private static string PercentDecodePlus(string input)
+    {
+        var bytes = new List<byte>(input.Length);
+        for (int i = 0; i < input.Length; i++)
+        {
+            char c = input[i];
+            if (c == '+')
+            {
+                bytes.Add((byte)' ');
+            }
+            else if (c == '%' && i + 2 < input.Length)
+            {
+                int hi = HexVal(input[i + 1]);
+                int lo = HexVal(input[i + 2]);
+                if (hi >= 0 && lo >= 0)
+                {
+                    bytes.Add((byte)((hi << 4) | lo));
+                    i += 2;
+                    continue;
+                }
+                bytes.AddRange(Encoding.UTF8.GetBytes("%"));
+            }
+            else if (c < 0x80)
+            {
+                bytes.Add((byte)c);
+            }
+            else
+            {
+                bytes.AddRange(Encoding.UTF8.GetBytes(new[] { c }));
+            }
+        }
+        return Encoding.UTF8.GetString(bytes.ToArray());
+    }
+
+    public static string CanonicalizeRawQuery(string rawQuery)
+    {
+        if (string.IsNullOrEmpty(rawQuery)) return string.Empty;
+        var trimmed = rawQuery.StartsWith('?') ? rawQuery[1..] : rawQuery;
+        if (trimmed.Length == 0) return string.Empty;
+        var pairs = new List<(string Key, string Value)>();
+        foreach (var part in trimmed.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var idx = part.IndexOf('=');
+            if (idx >= 0)
+                pairs.Add((PercentDecodePlus(part[..idx]), PercentDecodePlus(part[(idx + 1)..])));
+            else
+                pairs.Add((PercentDecodePlus(part), string.Empty));
+        }
+        return CanonicalizeQuery(pairs);
+    }
+
     public static string ComputePrevSigHash(string sessionId, ulong seq, string? prevSig = null)
     {
         if (seq == 1)

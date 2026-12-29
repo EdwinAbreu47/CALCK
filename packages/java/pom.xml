@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.edwinabreu47</groupId>
   <artifactId>calck-auth</artifactId>
-  <version>0.3.2</version>
+  <version>0.3.3</version>
   <packaging>jar</packaging>
 
   <name>CALCK Auth (Java)</name>

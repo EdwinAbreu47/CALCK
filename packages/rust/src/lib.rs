@@ -4,7 +4,10 @@ pub mod error;
 pub mod session;
 pub mod token;
 
-pub use canonical::{build_canonical_payload, canonicalize_query, compute_prev_sig_hash, rfc3986_encode};
+pub use canonical::{
+    build_canonical_payload, canonicalize_query, canonicalize_raw_query, compute_prev_sig_hash,
+    rfc3986_encode,
+};
 pub use crypto::{
     derive_epoch_key, derive_initial_keys, generate_x25519_keypair, hkdf_sha256_32, sha256_hex,
     sign_hmac_b64url, verify_hmac_b64url, x25519_shared_secret,
@@ -151,5 +154,39 @@ mod tests {
         server
             .verify_request_at(&t3_inflight, 1700000003, "GET", "/api/inflight", "", b"", None, Some(1700000005), None)
             .unwrap();
+    }
+
+    #[test]
+    fn test_canonicalize_raw_query_shared_vectors() {
+        let json_str = include_str!("../../../vectors/vectors_v1.json");
+        let parsed: serde_json::Value = serde_json::from_str(json_str).unwrap();
+        let vectors = parsed["raw_query_vectors"].as_array().unwrap();
+        assert!(!vectors.is_empty());
+        for v in vectors {
+            let raw = v["raw_query"].as_str().unwrap();
+            let expected = v["expected_canonical_query"].as_str().unwrap();
+            assert_eq!(canonicalize_raw_query(raw), expected, "id={}", v["id"]);
+        }
+    }
+
+    #[test]
+    fn test_default_window_64_out_of_order_burst() {
+        let mut client = CalckSession::new("sess-burst-64", [0x11u8; 32], [0x22u8; 32]);
+        let mut server = CalckSession::new("sess-burst-64", [0x11u8; 32], [0x22u8; 32]);
+        assert_eq!(server.window_size, 64);
+
+        let mut reqs = Vec::new();
+        for i in 0..25u64 {
+            let (tok, payload) = client.sign_request(1700000000 + i, "GET", "/api/burst", "", b"");
+            let prev_hash = payload.lines().nth(9).unwrap().to_string();
+            reqs.push((i, tok, prev_hash));
+        }
+
+        // Verify in reverse order (25 down to 1) using default window_size=64
+        for (i, tok, prev_hash) in reqs.into_iter().rev() {
+            server
+                .verify_request(&tok, 1700000000 + i, "GET", "/api/burst", "", b"", Some(&prev_hash))
+                .unwrap();
+        }
     }
 }
