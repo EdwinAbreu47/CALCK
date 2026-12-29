@@ -146,7 +146,7 @@ class VectorsTest {
     @Test
     void testCanonicalizeRawQueryMatchesSharedVectors() throws Exception {
         Path vectorsPath = Path.of("..", "..", "vectors", "vectors_v1.json");
-        JsonNode root = new ObjectMapper().readTree(Files.readString(vectorsPath));
+        JsonNode root = new ObjectMapper().readTree(vectorsPath.toFile());
         for (JsonNode v : root.get("raw_query_vectors")) {
             assertEquals(
                     v.get("expected_canonical_query").asText(),
